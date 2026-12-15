@@ -50,7 +50,9 @@ void DecodeTask::run()
     const int width = 640;
     const int height = 360;
     const int frameBytes = width * height * 3; // RGB24每像素3字节。
-    QByteArray buffer;
+    // 640 * 3 已按 4 字节对齐，可以把管道输出直接写入图像。
+    QImage frame(width, height, QImage::Format_RGB888);
+    int filled = 0;
     QElapsedTimer lastData;
     lastData.start();
     bool receivedFrame = false;
@@ -60,25 +62,38 @@ void DecodeTask::run()
             lastData.restart();
             continue;
         }
-        process.waitForReadyRead(50);
-        process.readAllStandardError(); // 持续排空stderr，不让错误日志堵住子进程。
-        QByteArray chunk = process.read(frameBytes - buffer.size());
-        if (!chunk.isEmpty()) {
-            buffer.append(chunk);
-            lastData.restart();
+        if (process.bytesAvailable() == 0) process.waitForReadyRead(50);
+        process.readAllStandardError();
+        if (frame.isNull()) {
+            emit failed("无法分配视频帧内存。");
+            break;
         }
-        if (buffer.size() == frameBytes) {
-            // QImage默认引用buffer内存，copy后帧拥有自己的数据，才能跨线程传递。
-            QImage frame(reinterpret_cast<const uchar *>(buffer.constData()), width, height, width*3, QImage::Format_RGB888);
+        if (process.bytesAvailable() > 0) {
+            const qint64 count = process.read(reinterpret_cast<char *>(frame.bits()) + filled,
+                                              frameBytes - filled);
+            if (count < 0) {
+                emit failed("读取视频数据失败。");
+                break;
+            }
+            if (count > 0) {
+                filled += int(count);
+                lastData.restart();
+            }
+        }
+        if (filled == frameBytes) {
+            bool notify;
             {
-                // 容量1的最新帧缓存：界面来不及显示就覆盖旧帧，不能无限排队。
                 QMutexLocker lock(&frameMutex);
+                notify = !hasFrame;
                 if (hasFrame) ++dropped;
-                latestFrame = frame.copy();
+                latestFrame.swap(frame);
                 hasFrame = true;
             }
+            // 已有通知时只覆盖画面。锁外发信号，界面线程负责取走最新帧。
+            if (notify) emit frameReady();
+            if (frame.isNull()) frame = QImage(width, height, QImage::Format_RGB888);
+            filled = 0;
             receivedFrame = true;
-            buffer.clear();
         }
         if (process.state() == QProcess::NotRunning && process.bytesAvailable() == 0) {
             if (process.exitCode() != 0 || !receivedFrame) emit failed("FFmpeg无法解码该视频。");
@@ -118,20 +133,20 @@ FfmpegPlayer::FfmpegPlayer(QWidget *parent) : VideoPlayer(parent)
     surface->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
     surface->setText("FFmpeg视频画面");
     surface->setStyleSheet("background:#111;color:white;");
-    renderTimer.setInterval(33);
-    connect(&renderTimer,&QTimer::timeout,this,[this]() {
-        if (!enabled || !task || userPaused) return;
-        QImage frame;
-        if (!task->takeFrame(&frame)) return;
-        retryCount = 0;
-        surface->setPixmap(QPixmap::fromImage(frame).scaled(surface->size(),Qt::KeepAspectRatio,Qt::SmoothTransformation));
-        emit statusChanged("正在播放（FFmpeg静音预览）");
-        emit frameDisplayed();
-    });
     retryTimer.setSingleShot(true);
     connect(&retryTimer,&QTimer::timeout,this,[this]() {
         if (enabled && networkSource) startDecoding();
     });
+}
+void FfmpegPlayer::displayLatestFrame()
+{
+    if (!enabled || !task || userPaused) return;
+    QImage frame;
+    if (!task->takeFrame(&frame)) return;
+    retryCount = 0;
+    surface->setPixmap(QPixmap::fromImage(frame).scaled(surface->size(),Qt::KeepAspectRatio,Qt::SmoothTransformation));
+    emit statusChanged("正在播放（FFmpeg静音预览）");
+    emit frameDisplayed();
 }
 FfmpegPlayer::~FfmpegPlayer() { stop(); }
 QWidget *FfmpegPlayer::videoWidget() { return surface; }
@@ -160,7 +175,6 @@ void FfmpegPlayer::open(const QString &source)
     }
     enabled = true;
     userPaused = false;
-    renderTimer.start();
     retryCount = 0;
     startDecoding();
 }
@@ -170,6 +184,9 @@ void FfmpegPlayer::startDecoding()
     ++generation;
     int session = generation;
     task = new DecodeTask(currentSource,ffmpegExecutable(),this);
+    connect(task,&DecodeTask::frameReady,this,[this,session]() {
+        if (session == generation) displayLatestFrame();
+    },Qt::QueuedConnection);
     connect(task,&DecodeTask::failed,this,[this,session](const QString &message) {
         if (session == generation && enabled) emit playbackError(message);
     },Qt::QueuedConnection);
@@ -203,6 +220,8 @@ void FfmpegPlayer::resume()
         userPaused = false;
         task->setPaused(false);
         emit statusChanged("正在播放");
+        // 暂停期间通知可能已经送达，主动取一次，避免缓存一直处于满状态。
+        displayLatestFrame();
     } else if (!currentSource.isEmpty()) {
         // 停止和播放结束后任务已退出，重新创建任务从头播放。
         // 用副本：open会清理成员currentSource，不能把同一个成员引用传进去。
@@ -227,7 +246,6 @@ void FfmpegPlayer::stop()
     enabled = false;
     ++generation; // 已排队的旧帧即使送达，也不能更新新会话。
     retryTimer.stop();
-    renderTimer.stop();
     clearTask();
     surface->clear();
     surface->setText("已停止");

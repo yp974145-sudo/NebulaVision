@@ -54,6 +54,13 @@ int main(int argc,char **argv) {
         widget->grab().save(app.arguments().at(2)+"/stage8-four.png");
         widget->switch_to_channel1();spin8(200);
         widget->switch_to_channel4();spin8(500);
+        players[0]->pause();
+        const int paused=frames[0];
+        spin8(300);
+        if(frames[0]!=paused)return 9;
+        players[0]->resume();
+        spin8(800);
+        if(frames[0]<paused+2)return 10;
         int stopped=frames[0],other=frames[1];players[0]->stop();spin8(600);
         if(frames[0]!=stopped || frames[1]<=other)return 5;
         widget->stopAll();int old=frames[1];spin8(300);

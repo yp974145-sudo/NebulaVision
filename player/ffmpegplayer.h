@@ -20,6 +20,7 @@ public:
     int queuedFrames();
     int droppedFrames();
 signals:
+    void frameReady(); // 缓存从空变为有帧时，通知界面一次。
     void failed(const QString &message);
 protected:
     void run() override;
@@ -55,7 +56,7 @@ private:
     void startDecoding();
     void clearTask();
     QTimer retryTimer;
-    QTimer renderTimer;
+    void displayLatestFrame();
     bool userPaused = false;
     QString currentSource;
     bool networkSource = false;
