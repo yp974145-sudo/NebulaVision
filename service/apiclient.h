@@ -6,7 +6,8 @@
 class ApiSession {
 public:
     static QString token();
-    static void setToken(const QString &token);
+    static QString userId();
+    static void setToken(const QString &token,const QString &userId=QString());
 };
 class ApiClient {
 public:

@@ -18,6 +18,7 @@
 #include <QFutureWatcher>
 #include <QtConcurrent>
 #include <QUuid>
+#include <QDateTime>
 #include "../service/apiclient.h"
 #include "../service/alertcliprecorder.h"
 
@@ -30,11 +31,22 @@ LivePreview::LivePreview(QWidget *parent):QWidget(parent) {
     auto stopButton=new QPushButton("停止");controls->addWidget(stopButton);layout->addLayout(controls);
     status=new QLabel("模型加载中……");status->setObjectName("live_status");status->setWordWrap(true);layout->addWidget(status);
     savedStatus=new QLabel("异常事件等待触发");savedStatus->setObjectName("event_save_status");savedStatus->setWordWrap(true);layout->addWidget(savedStatus);
-    retrySave=new QPushButton("重试入库");retrySave->hide();layout->addWidget(retrySave);connect(retrySave,&QPushButton::clicked,this,&LivePreview::saveAlert);
+    retrySave=new QPushButton("重试入库");retrySave->hide();layout->addWidget(retrySave);
     clipRecorder=new AlertClipRecorder(this);
+    connect(retrySave,&QPushButton::clicked,this,[this](){
+        if(pendingAlert.isEmpty())clipRecorder->retry();
+        else saveAlert();
+    });
     auto clipStatus=new QLabel("异常时自动保存短片：报警前最多3秒＋报警后5秒");clipStatus->setObjectName("clip_status");clipStatus->setWordWrap(true);layout->addWidget(clipStatus);
     auto retryClip=new QPushButton("重试录像");layout->addWidget(retryClip);retryClip->hide();
-    connect(clipRecorder,&AlertClipRecorder::statusChanged,this,[clipStatus,retryClip](const QString &text){clipStatus->setText(text);retryClip->setVisible(text.contains("失败") || text.contains("重试录像"));});
+    connect(clipRecorder,&AlertClipRecorder::statusChanged,this,[this,clipStatus,retryClip](const QString &text){
+        clipStatus->setText(text);
+        retryClip->setVisible(text.contains("失败") || text.contains("重试录像"));
+        if(pendingAlert.isEmpty() && (text.startsWith("事件已补报") || text.startsWith("异常录像已保存"))){
+            retrySave->hide();
+            savedStatus->setText("事件已入库，到事件列表查看");
+        }
+    });
     connect(retryClip,&QPushButton::clicked,clipRecorder,&AlertClipRecorder::retry);
     clipSample.setInterval(200);connect(&clipSample,&QTimer::timeout,this,[this](){if(!paused && sample.isActive())clipRecorder->sample(latest);});clipSample.start();
     sink=new QVideoSink(this);
@@ -114,7 +126,12 @@ void LivePreview::receive(){
         if(alarming && !wasAlarming && !saving && pendingAlert.isEmpty()){
             double confidence=.6;for(const auto &value:hands){auto hand=value.toObject();if(hand.value("gesture").toString()=="Open_Palm")confidence=qMax(confidence,hand.value("confidence").toDouble());}
             pendingAlert={{"cameraId",cameraId},{"eventKey",QUuid::createUuid().toString(QUuid::WithoutBraces)},{"gesture","Open_Palm"},{"confidence",confidence},{"consecutive",3}};
-            if(!cameraId.isEmpty())clipRecorder->begin(pendingAlert.value("eventKey").toString());
+            pendingAlert["capturedAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+            if(!ApiSession::userId().isEmpty())pendingAlert["actorId"]=ApiSession::userId();
+            if(!cameraId.isEmpty()) {
+                durableAlert=AlertClipRecorder::remember(pendingAlert);
+                clipRecorder->begin(pendingAlert.value("eventKey").toString());
+            }
             saveAlert();
         }
         lastFaces=int(faces.size());gestureAlert=alarming;
@@ -125,22 +142,40 @@ void LivePreview::receive(){
         busy=false;pending=QImage();deadline.start(10000);
     }
 }
-void LivePreview::stop(){clipRecorder->finish();clipRecorder->resetHistory();sample.stop();deadline.stop();ready=false;busy=false;gestureAlert=false;positive=negative=0;if(camera)camera->stop();if(decodeTask){decodeTask->requestStop();decodeTask=nullptr;}if(worker.state()!=QProcess::NotRunning)worker.kill();latest=QImage();pending=QImage();status->setStyleSheet("");status->setText("已停止，关闭窗口后重新打开可再次检测。");}
+void LivePreview::stop(){clipRecorder->finish();clipRecorder->resetHistory();sample.stop();deadline.stop();ready=false;busy=false;gestureAlert=false;positive=negative=0;alarming=false;if(camera)camera->stop();if(decodeTask){decodeTask->requestStop();decodeTask=nullptr;}if(worker.state()!=QProcess::NotRunning)worker.kill();latest=QImage();pending=QImage();status->setStyleSheet("");status->setText("已停止，关闭窗口后重新打开可再次检测。");}
 void LivePreview::closeEvent(QCloseEvent *event){stop();worker.waitForFinished(1000);event->accept();}
 LivePreview::~LivePreview(){stop();worker.waitForFinished(1000);}
-void LivePreview::pause(){clipRecorder->finish();clipRecorder->resetHistory();paused=true;deadline.stop();status->setText("已暂停");}
+void LivePreview::pause(){clipRecorder->finish();clipRecorder->resetHistory();paused=true;positive=negative=0;alarming=gestureAlert=false;deadline.stop();status->setText("已暂停");}
 void LivePreview::resume(){if(sample.isActive()){paused=false;deadline.start(15000);return;}if(camera){startWorker();camera->start();}else if(!lastUrl.isEmpty())openStream(lastUrl);}
 void LivePreview::setCameraId(const QString &id){cameraId=id;clipRecorder->restore(id);}
 // 同一条告警保留同一个eventKey。网络失败后重试，后台不会重复插入。
 void LivePreview::saveAlert(){
     if(saving || pendingAlert.isEmpty())return;
     if(cameraId.isEmpty()){savedStatus->setText("设备尚未入库，请管理员刷新设备后重新打开。");return;}
+    const QString session=ApiSession::token();
     saving=true;retrySave->hide();savedStatus->setText("手势异常入库中……");auto body=pendingAlert;
     struct Result{QJsonObject data;QString error;};auto watcher=new QFutureWatcher<Result>(this);
     connect(watcher,&QFutureWatcher<Result>::finished,this,[this,watcher](){auto r=watcher->result();watcher->deleteLater();saving=false;
-        if(!r.error.isEmpty()){savedStatus->setText("入库失败："+r.error);retrySave->show();return;}
+        if(!r.error.isEmpty()) {
+            if(durableAlert) {
+                pendingAlert={};
+                retrySave->show();
+                savedStatus->setText("事件已缓存，登录原账号后点重试入库："+r.error);
+            } else {
+                savedStatus->setText("入库失败，缓存不可用，请保持窗口打开并重试："+r.error);
+                retrySave->show();
+            }
+            return;
+        }
         lastSavedEvent=r.data.value("id").toString();pendingAlert={};savedStatus->setText("事件已入库 #"+lastSavedEvent+"，到事件列表查看。");
     });
     // body按值复制给工作线程，窗口关闭时不会让线程引用已经销毁的界面对象。
-    watcher->setFuture(QtConcurrent::run([body](){Result r;r.data=ApiClient::request("/api/events/gesture",body,true,&r.error);return r;}));
+    watcher->setFuture(QtConcurrent::run([body,session](){
+        Result r;
+        r.data=ApiClient::request("/api/events/gesture",body,true,&r.error,session);
+        if(r.data.value("id").toString().toLongLong()>0)
+            AlertClipRecorder::acknowledge(body.value("eventKey").toString());
+        else if(r.error.isEmpty())r.error="服务端未返回事件编号";
+        return r;
+    }));
 }

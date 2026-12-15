@@ -7,6 +7,7 @@ x=Path(sys.argv[1]).resolve()
 sys.path.insert(0,str(x/'runtime-python'))
 import psutil
 from demo_program import program
+from heartbeat import Heartbeat
 class ManagedFailure(RuntimeError):pass
 runtime=x/'runtime-state';runtime.mkdir(exist_ok=True)
 state_path=runtime/'local-stack.json'
@@ -73,7 +74,9 @@ if any(port_ready(port) for port in [18880,18554,18551,16379]):
 services=[];processes=[];log=open(runtime/'services.log','ab',buffering=0)
 env=os.environ.copy();env['PYTHONPATH']=str(x/'runtime-python');env['PYTHONDONTWRITEBYTECODE']='1'
 def spawn(name,arguments,quiet=False):
- process=subprocess.Popen([str(a) for a in arguments],env=env,cwd=runtime,creationflags=flags,stdout=subprocess.DEVNULL if quiet else log,stderr=subprocess.DEVNULL if quiet else log)
+ # Windows 下将 API 的 Qt 警告写入已重定向的标准错误流。
+ child_env=dict(env,QT_FORCE_STDERR_LOGGING='1') if name=='api' else env
+ process=subprocess.Popen([str(a) for a in arguments],env=child_env,cwd=runtime,creationflags=flags,stdout=subprocess.DEVNULL if quiet else log,stderr=subprocess.DEVNULL if quiet else log)
  item=identity(process,name);services.append(item);processes.append(process);save_state(False);return process,item
 def save_state(ready):
  state={'supervisor':{'pid':os.getpid(),'created':psutil.Process().create_time(),'exe':sys.executable,'name':'supervisor'},'services':services,'ready':ready}
@@ -95,10 +98,16 @@ try:
   return spawn('demo-publisher',[ffmpeg,'-hide_banner','-loglevel','error','-nostdin','-re','-stream_loop','-1','-i',x/'models/person-demo.mp4','-c','copy','-rtsp_transport','tcp','-f','rtsp',url],True)
  publisher,publisher_identity=publish();issued=time.monotonic();save_state(True)
  if '--no-client' not in sys.argv:open_client()
+ heartbeat=Heartbeat()
+ def report(message):
+  try:
+   log.write((time.strftime("%Y-%m-%d %H:%M:%S ")+message+"\n").encode())
+  except OSError:
+   pass  # 磁盘暂时不可写也不能把心跳告警升级为全栈退出。
  while True:
   for process,item in zip(processes,services):
    if process.poll() is not None:raise ManagedFailure(item['name']+' exited with code '+str(process.returncode))
-  api('/api/cameras/heartbeat',{'cameraId':camera,'ttl':6},token)
+  heartbeat.tick(lambda: api('/api/cameras/heartbeat',{'cameraId':camera,'ttl':6},token),report)
   if time.monotonic()-issued>2700:
    terminate(publisher_identity);processes.remove(publisher);services.remove(publisher_identity)
    token=api('/api/login',accounts['admin'])['token'];publisher,publisher_identity=publish();issued=time.monotonic();save_state(True)

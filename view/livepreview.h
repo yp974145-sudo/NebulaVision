@@ -60,7 +60,7 @@ private:
     QJsonObject pendingAlert;
     QLabel *savedStatus;
     QPushButton *retrySave;
-    bool saving=false;
+    bool saving=false,durableAlert=false;
     bool paused=false;
     QString lastUrl;
     AlertClipRecorder *clipRecorder;

@@ -9,9 +9,10 @@
 #include <QMutexLocker>
 #include <QUrl>
 static QMutex sessionMutex;
-static QString sessionToken;
+static QString sessionToken,sessionUserId;
+QString ApiSession::userId(){QMutexLocker lock(&sessionMutex);return sessionUserId;}
 QString ApiSession::token(){QMutexLocker lock(&sessionMutex);return sessionToken;}
-void ApiSession::setToken(const QString &token){QMutexLocker lock(&sessionMutex);sessionToken=token;}
+void ApiSession::setToken(const QString &token,const QString &id){QMutexLocker lock(&sessionMutex);sessionToken=token;sessionUserId=id;}
 QJsonObject ApiClient::request(const QString &path,const QJsonObject &body,bool post,QString *error,const QString &tokenOverride) {
     if(error)error->clear();
     QString base=QString::fromUtf8(qgetenv("NEBULAVISION_API_URL"));

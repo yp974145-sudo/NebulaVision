@@ -125,7 +125,7 @@ QHttpServerResponse ApiServer::handle(const ApiRequest &request) {
             sessions[key]={userId,QDateTime::currentDateTimeUtc().addSecs(ttl)};
         }
         auth.prepare("UPDATE users SET last_login_at=UTC_TIMESTAMP() WHERE id=?");auth.addBindValue(userId);auth.exec();
-        return reply(QJsonObject{{"token",token},{"username",username},{"expiresIn",ttl}});
+        return reply(QJsonObject{{"token",token},{"userId",QString::number(userId)},{"username",username},{"expiresIn",ttl}});
     }
     if(!request.token.startsWith("Bearer "))return fail("authentication required",401);
     QString key=QString::fromLatin1(QCryptographicHash::hash(request.token.mid(7).toUtf8(),QCryptographicHash::Sha256).toHex());
@@ -186,20 +186,34 @@ QHttpServerResponse ApiServer::handle(const ApiRequest &request) {
         QString eventKey=request.body.value("eventKey").toString();double confidence=request.body.value("confidence").toDouble(-1);
         if(!valid || camera<=0 || !QRegularExpression("^[a-f0-9-]{36}$").match(eventKey).hasMatch() || !qIsFinite(confidence) || confidence<.6 || confidence>1 || request.body.value("gesture").toString()!="Open_Palm" || request.body.value("consecutive").toInt()<3)return fail("invalid gesture event",400);
         if(!admin){auth.prepare("SELECT 1 FROM user_camera_permissions WHERE user_id=? AND camera_id=?");auth.addBindValue(userId);auth.addBindValue(camera);if(!auth.exec() || !auth.next())return fail("camera forbidden",403);}
+        // 补报必须属于当前会话。用原始时间归档，防止重启时误合并到刚发生的新告警。
+        if(request.body.contains("actorId") && request.body.value("actorId").toString()!=QString::number(userId))
+            return fail("gesture owner mismatch",403);
+        QDateTime occurred=QDateTime::currentDateTimeUtc();
+        if(request.body.contains("capturedAt")) {
+            const auto captured=QDateTime::fromString(request.body.value("capturedAt").toString(),Qt::ISODateWithMs);
+            if(!captured.isValid() || captured.timeSpec()!=Qt::UTC || captured>occurred.addSecs(60) || captured.date().year()<2000)
+                return fail("invalid capture time",400);
+            occurred=captured;
+        }
+        const QString stamp=occurred.toString("yyyy-MM-dd HH:mm:ss.zzz");
         // 事件、审计和回执一起成功或一起撤销，避免界面看到半条入库结果。
         auth.finish();if(!connection.db.transaction())return fail("transaction unavailable",500);
         auto abort=[&](int code){auth.finish();connection.db.rollback();return fail("event save failed",code);};
         // 按摄像头加行锁，让同一设备的并发上报依次检查10秒合并规则。
         auth.prepare("SELECT enabled FROM cameras WHERE id=? FOR UPDATE");auth.addBindValue(camera);if(!auth.exec() || !auth.next())return abort(404);if(!auth.value(0).toBool())return abort(409);auth.finish();
-        auth.prepare("SELECT event_id,camera_id FROM live_event_receipts WHERE request_key=?");auth.addBindValue(eventKey);
+        auth.prepare("SELECT event_id,camera_id,actor_id FROM live_event_receipts WHERE request_key=?");auth.addBindValue(eventKey);
         if(!auth.exec())return abort(500);
-        if(auth.next()){QString id=auth.value(0).toString();if(auth.value(1).toLongLong()!=camera)return abort(409);auth.finish();if(!connection.db.commit())return abort(500);return reply(QJsonObject{{"id",id},{"reused",true}});}
+        if(auth.next()){QString id=auth.value(0).toString();if(auth.value(1).toLongLong()!=camera || auth.value(2).toLongLong()!=userId)return abort(409);auth.finish();if(!connection.db.commit())return abort(500);return reply(QJsonObject{{"id",id},{"reused",true}});}
         auto receipt=[&](const QString &id){auth.finish();auth.prepare("INSERT INTO live_event_receipts(request_key,event_id,camera_id,actor_id) VALUES (?,?,?,?)");auth.addBindValue(eventKey);auth.addBindValue(id);auth.addBindValue(camera);auth.addBindValue(userId);return auth.exec();};
-        auth.finish();auth.prepare("SELECT id FROM events WHERE camera_id=? AND event_type='gesture_open_palm' AND occurred_at>UTC_TIMESTAMP(3)-INTERVAL 10 SECOND ORDER BY id DESC LIMIT 1");auth.addBindValue(camera);
+        auth.finish();auth.prepare("SELECT id FROM events WHERE camera_id=? AND event_type='gesture_open_palm' AND occurred_at>? AND occurred_at<? ORDER BY id DESC LIMIT 1");
+        auth.addBindValue(camera);
+        auth.addBindValue(occurred.addSecs(-10).toString("yyyy-MM-dd HH:mm:ss.zzz"));
+        auth.addBindValue(occurred.addSecs(10).toString("yyyy-MM-dd HH:mm:ss.zzz"));
         if(!auth.exec())return abort(500);
         if(auth.next()){QString id=auth.value(0).toString();if(!receipt(id))return abort(500);auth.finish();if(!connection.db.commit())return abort(500);return reply(QJsonObject{{"id",id},{"reused",true}});}
-        auth.finish();auth.prepare("INSERT INTO events(event_key,camera_id,occurred_at,event_type,description,confidence,model_version,status) VALUES (?,?,UTC_TIMESTAMP(3),'gesture_open_palm',?,?,?,'new')");
-        auth.addBindValue("live:"+eventKey);auth.addBindValue(camera);auth.addBindValue("客户端实时模型上报：张开手掌连续3次，置信度达到0.60；录像尚未关联。");auth.addBindValue(confidence);auth.addBindValue("mediapipe-gesture-v1");
+        auth.finish();auth.prepare("INSERT INTO events(event_key,camera_id,occurred_at,event_type,description,confidence,model_version,status) VALUES (?,?,?,'gesture_open_palm',?,?,?,'new')");
+        auth.addBindValue("live:"+eventKey);auth.addBindValue(camera);auth.addBindValue(stamp);auth.addBindValue("客户端实时模型上报：张开手掌连续3次，置信度达到0.60；录像尚未关联。");auth.addBindValue(confidence);auth.addBindValue("mediapipe-gesture-v1");
         if(!auth.exec())return abort(500);QString id=auth.lastInsertId().toString();auth.finish();
         auth.prepare("INSERT INTO audit_logs(actor_id,action,resource_type,resource_id) VALUES (?,'report_gesture','event',?)");auth.addBindValue(userId);auth.addBindValue(id);if(!auth.exec())return abort(500);auth.finish();
         if(!receipt(id))return abort(500);auth.finish();if(!connection.db.commit())return abort(500);qInfo().noquote()<<"gesture_event_saved camera="<<camera<<" event="<<id;return reply(QJsonObject{{"id",id},{"reused",false}},201);

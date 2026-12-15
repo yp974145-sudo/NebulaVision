@@ -18,7 +18,7 @@
 
 ## 两种启动方式
 
-日常运行选 class15，按 Ctrl+R，调试按 F5。Windows 本机 MinGW Debug 在配置时检测到 bin-qt6 的 MySQL 驱动和同级 x/start-demo.ps1 后，会先构建 API。main.cpp 的 prepareLocalServices 在显示主窗口后通过 QProcess 异步调用 demo_launcher.py --services-only --from-ide，等待标题中的后台检查提示消失再登录。退出客户端后服务继续运行，方便再次调试。要重新链接后端或单独调试后端，先用 x 目录的“停止后端.cmd”停止这套服务。
+日常运行选 class15，按 Ctrl+R，调试按 F5。Windows 本机 MinGW Debug 在配置时检测到 bin-qt6 的 MySQL 驱动和同级 x/runtime-python 或自定义资源根目录 后，会先构建 API。main.cpp 的 prepareLocalServices 在显示主窗口后通过 QProcess 异步调用 demo_launcher.py --services-only --from-ide，等待标题中的后台检查提示消失再登录。退出客户端后服务继续运行，方便再次调试。要重新链接后端或单独调试后端，先用 x 目录的“停止后端.cmd”停止这套服务。
 
 如果手动运行了 nebulavision_server，客户端会复用已响应的本机 API，不再拉起配套服务。设置 NEBULAVISION_API_URL 可以跳过自动启动。只读数据库检查、qmake 和发布配置不受影响。也可以先退出独立进程，构建两端后双击 scripts/start-debug.cmd。它依赖本机已有的 x 目录、MySQL、驱动与私有配置。关闭窗口后用 x 里的“停止后端.cmd”收尾。
 
@@ -30,7 +30,7 @@ CMakeLists.txt 的两条 add_executable 原本就定义了两个程序。本次�
 
 ## 从双击到启动
 
-新增 scripts/start-debug.cmd 先检查两个文件，再通过 setlocal 限定变量的作用范围。NEBULAVISION_CMAKE_DEBUG=1 随子进程传给已有的 start-demo.ps1 和 Python 启动器。普通演示没有这个变量，继续使用原文件名。
+新增 scripts/start-debug.cmd 先检查两个文件，再通过 setlocal 限定变量的作用范围。NEBULAVISION_CMAKE_DEBUG=1 随子进程直接传给仓库的 Python 启动器。普通演示没有这个变量，继续使用原文件名。
 
 新增 scripts/demo_program.py 的 program(name) 接收程序名，返回路径。scripts/local_demo.py 在 spawn 和 open_client 中分别启动后端和客户端。二者是独立进程，各有主线程，通过 HTTP 传数据。
 

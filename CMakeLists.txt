@@ -16,12 +16,12 @@ if(WIN32)
     set_target_properties(class15 PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 add_executable(nebulavision_server backend/main.cpp backend/apiserver.cpp backend/mediaadapter.cpp backend/recorder.cpp backend/redisclient.cpp backend/detectionjobs.cpp backend/apiserver.h
-    backend/mediaadapter.h backend/recorder.h backend/redisclient.h backend/detectionjobs.h backend/serverdb.h)
+    backend/mediaadapter.h backend/recorder.h backend/recordingfailure.h backend/redisclient.h backend/detectionjobs.h backend/serverdb.h)
 target_link_libraries(nebulavision_server PRIVATE Qt6::Core Qt6::Sql Qt6::Network Qt6::Concurrent Qt6::HttpServer)
 # 本机 MinGW 调试复用现有的 Qt 和 MySQL 驱动，独立命名以保留 qmake 演示程序。
 if(WIN32 AND MINGW AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bin-qt6/sqldrivers/qsqlmysql.dll")
     # 本机调试客户端也需要对应的 API 程序。发布包和其他平台不自动拉起服务。
-    if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../x/start-demo.ps1")
+    if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../x/runtime-python" OR DEFINED ENV{NEBULAVISION_RESOURCES_ROOT}))
         add_dependencies(class15 nebulavision_server)
         set_source_files_properties(main.cpp PROPERTIES COMPILE_DEFINITIONS NEBULA_LOCAL_DEBUG)
     endif()

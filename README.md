@@ -6,7 +6,11 @@
 
 [第一次调试前后端](NebulaVision/docs/QtCreator双目标调试.md)。选 Qt 6.11.2 MinGW 64 位 Debug，按 Ctrl+B 构建，Ctrl+T 切换 `class15` 和 `nebulavision_server`。想看监控界面，请选 **class15** 后按 Ctrl+R 或 F5。Windows 本机 MinGW Debug 构建在已有 bin-qt6 驱动与同级 x 运行环境时会检查并按需启动后台。窗口标题恢复为“监控系统主页面”后再登录。选 nebulavision_server 只启动 API，没有界面。构建后也可用 `scripts/start-debug.cmd` 启动整套调试版。切换版本前关闭客户端并停止旧后台。原演示脚本仍使用 qmake 程序。
 
+`scripts/start-debug.cmd --services-only` 只启动后台，`scripts/start-debug.cmd --stop` 停止托管服务。可用 `NEBULAVISION_RESOURCES_ROOT` 和 `NEBULAVISION_AGENT_PYTHON` 指定资源根目录和 Python 可执行文件的绝对路径，设置后重新配置 CMake。仍需准备数据库、Qt/MySQL 驱动、私有配置、模型和媒体工具。
+
 ## 文档从这里看
+
+- [心跳、告警恢复和录像诊断](NebulaVision/docs/心跳与录像恢复.md) 记录故障复现、代码路线、回归结果及限制。
 
 - [报告与学习文档目录](NebulaVision/docs/README.md)：设计报告、阶段讲解、面试问答、迁移和问题修复。
 - [Word 文档](NebulaVision/docs/Word)：阶段 2–19、Qt6 迁移及后续功能改造的代码讲解与面试问答。

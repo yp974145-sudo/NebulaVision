@@ -137,7 +137,7 @@ void LoginWidget::login()
             QMessageBox::warning(this,"登录失败",result.error.isEmpty()?"服务端响应无令牌":result.error);
             vcode_label->refresh();edit_vcode->clear();return;
         }
-        ApiSession::setToken(result.data.value("token").toString());
+        ApiSession::setToken(result.data.value("token").toString(),result.data.value("userId").toString());
         WinManager::getInstence()->mainWidget.showUsername(username);
         hide();
     });

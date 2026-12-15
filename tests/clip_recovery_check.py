@@ -3,7 +3,7 @@ import sys
 sys.dont_write_bytecode=True
 import os,json,subprocess,urllib.request,uuid,hashlib
 from pathlib import Path
-x,out,executable=map(Path,sys.argv[1:4]);root=Path(__file__).resolve().parents[1];config=json.loads((root/'NebulaVision/config/server.local.json').read_text(encoding='utf-8-sig'));accounts=json.loads((x/'本机登录信息.local.json').read_text(encoding='utf-8-sig'))
+x,out,executable=map(Path,sys.argv[1:4]);root=Path(__file__).resolve().parents[1];config=json.loads(Path(os.environ.get('NEBULAVISION_SERVER_CONFIG',root/'NebulaVision/config/server.local.json')).read_text(encoding='utf-8-sig'));accounts=json.loads((x/'本机登录信息.local.json').read_text(encoding='utf-8-sig'))
 def call(path,body,token=''):
     req=urllib.request.Request('http://127.0.0.1:18880'+path,data=json.dumps(body).encode(),headers={'Content-Type':'application/json','Authorization':'Bearer '+token})
     with urllib.request.urlopen(req,timeout=15) as response:return json.load(response)

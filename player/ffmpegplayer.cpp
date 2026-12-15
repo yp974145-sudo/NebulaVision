@@ -102,7 +102,9 @@ QString FfmpegPlayer::ffmpegExecutable()
     if (!path.isEmpty()) return path;
     path = QStandardPaths::findExecutable("ffmpeg");
     if (!path.isEmpty()) return path;
-    QDir directory(QCoreApplication::applicationDirPath()+"/../../x/media-tools/imageio-ffmpeg/imageio_ffmpeg/binaries");
+    QString root=qEnvironmentVariable("NEBULAVISION_RESOURCES_ROOT");
+    if(root.isEmpty())root=QCoreApplication::applicationDirPath()+"/../../x";
+    QDir directory(root+"/media-tools/imageio-ffmpeg/imageio_ffmpeg/binaries");
     QStringList files = directory.entryList(QStringList()<<"ffmpeg*.exe",QDir::Files);
     if (!files.isEmpty()) return directory.filePath(files.first());
     return QString();

@@ -17,9 +17,16 @@ static void prepareLocalServices(QWidget &window)
         return; // 完整演示已准备好服务，或开发者指定了自己的服务器。
 
     QDir bin(QCoreApplication::applicationDirPath());
-    QString python = QDir::homePath() + "/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe";
+    QString python = qEnvironmentVariable("NEBULAVISION_AGENT_PYTHON");
+    if (python.isEmpty()) python = QDir::homePath() + "/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe";
     QString launcher = bin.absoluteFilePath("../scripts/demo_launcher.py");
-    QString resources = bin.absoluteFilePath("../../x");
+    QString resources = qEnvironmentVariable("NEBULAVISION_RESOURCES_ROOT");
+    if (resources.isEmpty()) resources = bin.absoluteFilePath("../../x");
+    resources = QDir::cleanPath(resources);
+    if (!QDir(resources).mkpath("runtime-state")) {
+        QMessageBox::warning(&window, "后台未就绪", "无法创建后台状态目录，请检查资源路径和写入权限。");
+        return;
+    }
     auto *process = new QProcess(&window);
     auto env = QProcessEnvironment::systemEnvironment();
     // GDB 可能设置自己的 Python 目录，不能让它覆盖演示运行环境。
