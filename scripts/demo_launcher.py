@@ -12,6 +12,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(resource / "runtime-python"))
     import psutil
+    from demo_program import program
     state = resource / "runtime-state/local-stack.json"
     runtime = state.parent
     runtime.mkdir(exist_ok=True)
@@ -38,6 +39,9 @@ def main():
                 if abs(actual.create_time() - item["created"]) >= .01 or actual.exe().lower() != item["exe"].lower():
                     valid = False
             if valid and data["ready"]:
+                expected = program("nebulavision_server")
+                if not any(item["name"] == "api" and Path(item["exe"]) == expected for item in data["services"]):
+                    raise RuntimeError("Another build is running. Stop the demo before switching builds.")
                 with urllib.request.urlopen("http://127.0.0.1:18880/health", timeout=3) as response:
                     if response.status != 200:
                         raise OSError("API is not ready")

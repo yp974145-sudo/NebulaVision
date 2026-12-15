@@ -1,6 +1,10 @@
 # NebulaVision 项目与学习文档
 
-在原 Qt Widgets 监控程序上逐阶段改造的学习项目。客户端入口是根目录 `main.cpp` 和 `class15.pro`；C++ API 服务在 `backend`；检测服务在 `detector`。
+在原 Qt Widgets 监控程序上逐阶段改造的学习项目。推荐用 Qt Creator 打开根目录 `CMakeLists.txt`，同时管理客户端和后端。客户端入口是根目录 `main.cpp`；C++ API 服务在 `backend`；检测服务在 `detector`。
+
+## Windows 本机调试
+
+[第一次调试前后端](NebulaVision/docs/QtCreator双目标调试.md)。选 Qt 6.11.2 MinGW 64 位 Debug，按 Ctrl+B 构建，Ctrl+T 切换 `class15` 和 `nebulavision_server`。有本机 bin-qt6 驱动与同级 x 运行环境时，构建后可用 `scripts/start-debug.cmd` 启动整套调试版。切换版本前关闭客户端并停止旧后台。原演示脚本仍使用 qmake 程序。
 
 ## 文档从这里看
 
@@ -26,7 +30,7 @@
 
 ## 构建和本机资源
 
-主程序使用 Qt6 MinGW 64 位 Kit 构建根目录 `class15.pro`；API 服务构建 `backend/server.pro`。检测服务依赖、模型来源及配置见 `detector` 中的说明和清单。
+保留的 qmake 路线使用 Qt6 MinGW 64 位 Kit 构建根目录 `class15.pro`；API 服务构建 `backend/server.pro`。检测服务依赖、模型来源及配置见 `detector` 中的说明和清单。
 
 仓库保留配置样例、数据库迁移、源码和可复现测试；机器专用路径需要根据实际环境调整。运行需要自行准备本机 MySQL、新库及业务账号、媒体工具、Redis、Python 依赖和模型。当前 Windows 启动管理器 `scripts/local_demo.py`还依赖本机外部资源目录，不能只克隆仓库就直接运行。
 

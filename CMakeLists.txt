@@ -15,8 +15,16 @@ target_link_libraries(class15 PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Sql Q
 if(WIN32)
     set_target_properties(class15 PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
-add_executable(nebulavision_server backend/main.cpp backend/apiserver.cpp backend/mediaadapter.cpp backend/recorder.cpp backend/redisclient.cpp backend/detectionjobs.cpp backend/apiserver.h)
+add_executable(nebulavision_server backend/main.cpp backend/apiserver.cpp backend/mediaadapter.cpp backend/recorder.cpp backend/redisclient.cpp backend/detectionjobs.cpp backend/apiserver.h
+    backend/mediaadapter.h backend/recorder.h backend/redisclient.h backend/detectionjobs.h backend/serverdb.h)
 target_link_libraries(nebulavision_server PRIVATE Qt6::Core Qt6::Sql Qt6::Network Qt6::Concurrent Qt6::HttpServer)
+# 本机 MinGW 调试复用现有的 Qt 和 MySQL 驱动，独立命名以保留 qmake 演示程序。
+if(WIN32 AND MINGW AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bin-qt6/sqldrivers/qsqlmysql.dll")
+    set_target_properties(class15 nebulavision_server PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_CURRENT_SOURCE_DIR}/bin-qt6"
+        DEBUG_POSTFIX "_cmake_debug")
+endif()
+
 install(TARGETS class15 nebulavision_server RUNTIME DESTINATION bin)
 install(DIRECTORY agent DESTINATION . PATTERN "__pycache__" EXCLUDE)
 install(DIRECTORY NebulaVision/docs DESTINATION NebulaVision)

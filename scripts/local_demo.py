@@ -6,6 +6,7 @@ root=Path(__file__).resolve().parents[1]
 x=Path(sys.argv[1]).resolve()
 sys.path.insert(0,str(x/'runtime-python'))
 import psutil
+from demo_program import program
 class ManagedFailure(RuntimeError):pass
 runtime=x/'runtime-state';runtime.mkdir(exist_ok=True)
 state_path=runtime/'local-stack.json'
@@ -51,7 +52,7 @@ def port_ready(port):
 def open_client():
  env=os.environ.copy();env['NEBULAVISION_API_URL']='http://127.0.0.1:18880';env['NEBULAVISION_FFMPEG']=str(ffmpeg);env['NEBULAVISION_CACHE_ROOT']=str(x/'playback-cache')
  env['NEBULAVISION_PROJECT_ROOT']=str(root);env['NEBULAVISION_RESOURCES_ROOT']=str(x);env['NEBULAVISION_AGENT_PYTHON']=sys.executable
- client=subprocess.Popen([str(root/'bin-qt6/class15.exe')],env=env)
+ client=subprocess.Popen([str(program('class15'))],env=env)
  time.sleep(.75)
  if client.poll() is not None:raise RuntimeError('client exited immediately; check Qt runtime dependencies')
 
@@ -60,6 +61,9 @@ ffmpeg=next((x/'media-tools/imageio-ffmpeg/imageio_ffmpeg/binaries').glob('ffmpe
 if '--client-only' in sys.argv:open_client();sys.exit(0)
 old=load_state()
 if old.get('supervisor') and verified(old['supervisor']):
+ running=next((item for item in old.get('services',[]) if item['name']=='api'),None)
+ if running and Path(running['exe'])!=program('nebulavision_server'):
+  sys.exit('Another build is running. Stop the demo before switching builds.')
  if '--no-client' not in sys.argv:open_client()
  sys.exit(0)
 # 不接管其他任务或用户已经监听的端口。
@@ -77,7 +81,7 @@ def save_state(ready):
 try:
  redis=next((x/'external/redis').rglob('redis-server.exe'))
  spawn('redis',[redis,'--bind','127.0.0.1','--port','16379','--save','','--appendonly','no'])
- spawn('api',[root/'bin-qt6/nebulavision_server.exe'])
+ spawn('api',[program('nebulavision_server')])
  spawn('media',[x/'media-tools/mediamtx/mediamtx.exe',x/'media-tools/mediamtx/business.local.yml'])
  spawn('detector',[sys.executable,root/'detector/worker.py',root/'NebulaVision/config/detector.local.json'])
  deadline=time.monotonic()+20
