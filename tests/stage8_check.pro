@@ -1,15 +1,4 @@
-QT += core gui widgets
-CONFIG += console c++11
-TEMPLATE = app
+include(login_navigation_check.pro)
+SOURCES -= $$PWD/login_navigation_check.cpp
+SOURCES += $$PWD/stage8_check.cpp
 TARGET = stage8_check
-DESTDIR = ../bin
-INCLUDEPATH += ..
-SOURCES += stage8_check.cpp ../player/ffmpegplayer.cpp ../view/monitorwidget.cpp
-HEADERS += ../player/videoplayer.h ../player/ffmpegplayer.h ../view/monitorwidget.h
-RESOURCES += ../resources.qrc
-
-greaterThan(QT_MAJOR_VERSION, 5) {
-    CONFIG -= c++11
-    CONFIG += c++17
-    DESTDIR = ../bin-qt6
-}

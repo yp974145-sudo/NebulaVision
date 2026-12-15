@@ -9,6 +9,7 @@
 void spin8(int ms){QElapsedTimer t;t.start();while(t.elapsed()<ms){QApplication::processEvents();QThread::msleep(10);}}
 int main(int argc,char **argv) {
     QApplication app(argc,argv);
+    if(argc!=3 || !QDir().mkpath(app.arguments().at(2)))return 8;
     MonitorWidget *widget=new MonitorWidget;
     widget->resize(1450,850);widget->setAttribute(Qt::WA_DontShowOnScreen);widget->show();
     widget->switch_to_channel4();
@@ -21,14 +22,32 @@ int main(int argc,char **argv) {
         widget->openSource(i,app.arguments().at(1));
     }
     int result=[&]()->int {
-        spin8(5500);
-        for(int i=0;i<4;i++) if(frames[i]<10)return 2;
+        spin8(2000);
+        int baseline[4], drops[4];
+        for(int i=0;i<4;i++){
+            baseline[i]=frames[i];
+            drops[i]=players[i]->droppedFrames();
+        }
+        QElapsedTimer steady;
+        steady.start();
+        spin8(10000);
+        const qint64 elapsed=steady.elapsed();
+        QJsonObject metrics;
+        metrics["steadyMs"]=elapsed;
+        for(int i=0;i<4;i++){
+            int displayed=frames[i]-baseline[i];
+            if(displayed<10)return 2;
+            metrics[QString("steadyFrames%1").arg(i+1)]=displayed;
+            metrics[QString("steadyDrops%1").arg(i+1)]=players[i]->droppedFrames()-drops[i];
+            drops[i]=players[i]->droppedFrames();
+        }
         // 故意阻塞GUI 1秒，后台继续解码；最新帧缓存仍不能超过1。
         QThread::msleep(1000);
         int totalDropped=0;
         for(int i=0;i<4;i++) {
+            metrics[QString("queuedAfterStall%1").arg(i+1)]=players[i]->queuedFrames();
             if(players[i]->queuedFrames()>1)return 3;
-            totalDropped+=players[i]->droppedFrames();
+            totalDropped+=players[i]->droppedFrames()-drops[i];
         }
         if(totalDropped<4)return 4;
         spin8(500);
@@ -39,7 +58,6 @@ int main(int argc,char **argv) {
         if(frames[0]!=stopped || frames[1]<=other)return 5;
         widget->stopAll();int old=frames[1];spin8(300);
         if(frames[1]!=old)return 6;
-        QJsonObject metrics;
         for(int i=0;i<4;i++) metrics[QString("displayedFrames%1").arg(i+1)]=frames[i];
         metrics["droppedDuringGuiStall"]=totalDropped;
         metrics["mailboxCapacityPerChannel"]=1;

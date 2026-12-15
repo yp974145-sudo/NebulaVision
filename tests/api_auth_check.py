@@ -21,6 +21,19 @@ for role in ['admin','viewer']:
  assert data["token"] and 2<=data["expiresIn"]<=86400
  code,me=call("/api/me",token=tokens[role])
  assert code==200 and me["id"]==data["userId"] and me["admin"]==(role=="admin")
+for role, token in tokens.items():
+ for table, field in [('events','occurredAt'),('recordings','startedAt')]:
+  path='/api/'+table
+  assert call(path+'?page=0',token=token)[0]==400
+  code,data=call(path+'?size=1&page=1000000',token=token)
+  assert code==200 and data['page']==data['pages']==max(1,data['total'])
+  assert len(data[table])==min(1,data['total'])
+  if data[table]:
+   day=data[table][0][field][:10]
+   code,filtered=call(path+'?date='+day,token=token)
+   assert code==200 and filtered[table] and filtered['total']<=data['total']
+   assert all(item[field][:10]==day for item in filtered[table])
+ assert call('/api/cameras/source',{},token)[0]==405
 assert call('/api/events?size=0',token=tokens['admin'])[0]==400
 assert call('/api/events?date=not-a-date',token=tokens['admin'])[0]==400
 assert call('/api/events',token=tokens['admin'])[0]==200
@@ -32,4 +45,4 @@ if '--expiry' in sys.argv:
  time.sleep(3);assert call('/api/events',token=tokens['admin'])[0]==401
 else:
  assert call('/api/logout',{},tokens['admin'])[0]==200
-print('PASS: login, bad password, unauthenticated, forbidden resource, admin access, logout, parameter errors'+(', expiry' if '--expiry' in sys.argv else ''))
+print('PASS: login, bad password, unauthenticated, forbidden resource, admin access, logout, pagination, dates, method and parameter errors'+(', expiry' if '--expiry' in sys.argv else ''))

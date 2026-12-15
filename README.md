@@ -2,6 +2,8 @@
 
 在原 Qt Widgets 监控程序上逐阶段改造的学习项目。推荐用 Qt Creator 打开根目录 `CMakeLists.txt`，同时管理客户端和后端。客户端入口是根目录 `main.cpp`；C++ API 服务在 `backend`；检测服务在 `detector`。
 
+[监控接口分层、四画面实测和面试练习](NebulaVision/docs/监控分层与性能实测.md)
+
 ## Windows 本机调试
 
 [第一次调试前后端](NebulaVision/docs/QtCreator双目标调试.md)。选 Qt 6.11.2 MinGW 64 位 Debug，按 Ctrl+B 构建，Ctrl+T 切换 `class15` 和 `nebulavision_server`。想看监控界面，请选 **class15** 后按 Ctrl+R 或 F5。Windows 本机 MinGW Debug 构建在已有 bin-qt6 驱动与同级 x 运行环境时会检查并按需启动后台。窗口标题恢复为“监控系统主页面”后再登录。选 nebulavision_server 只启动 API，没有界面。构建后也可用 `scripts/start-debug.cmd` 启动整套调试版。切换版本前关闭客户端并停止旧后台。原演示脚本仍使用 qmake 程序。

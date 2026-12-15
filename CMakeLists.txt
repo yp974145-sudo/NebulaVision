@@ -16,6 +16,16 @@ if(WIN32)
     set_target_properties(class15 PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 add_executable(nebulavision_server
+    backend/monitor/camerarepository.cpp
+    backend/monitor/cameraservice.cpp
+    backend/monitor/controller.cpp
+    backend/monitor/controller.h
+    backend/monitor/eventrepository.cpp
+    backend/monitor/eventservice.cpp
+    backend/monitor/monitor.h
+    backend/monitor/pages.cpp
+    backend/monitor/recordingrepository.cpp
+    backend/monitor/recordingservice.cpp
     backend/auth/logincontroller.cpp backend/auth/logincontroller.h
     backend/auth/loginservice.cpp backend/auth/loginservice.h
     backend/auth/userrepository.cpp backend/auth/userrepository.h
@@ -45,4 +55,14 @@ if(NEBULAVISION_ACCEPTANCE)
     target_compile_definitions(linux_gui_acceptance PRIVATE NEBULAVISION_EMBED_RECOVERY)
     target_include_directories(linux_gui_acceptance PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} util)
     target_link_libraries(linux_gui_acceptance PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Sql Qt6::Network Qt6::Concurrent Qt6::Multimedia Qt6::MultimediaWidgets)
+endif()
+
+# 可选本机回归入口，默认不参与日常构建。
+option(NEBULAVISION_LOCAL_CHECKS "Build local playback and recovery checks" OFF)
+if(NEBULAVISION_LOCAL_CHECKS)
+    foreach(check IN ITEMS stage8_check clip_recovery_check)
+        add_executable(${check} tests/${check}.cpp resources.qrc ${CLIENT_SOURCES} ${CLIENT_HEADERS})
+        target_include_directories(${check} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} util)
+        target_link_libraries(${check} PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Sql Qt6::Network Qt6::Concurrent Qt6::Multimedia Qt6::MultimediaWidgets)
+    endforeach()
 endif()
