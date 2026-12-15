@@ -10,6 +10,8 @@
 
 ## 文档从这里看
 
+- [登录接口分层](NebulaVision/docs/登录接口分层.md) 从登录按钮跟到服务端、MySQL 和会话校验。
+
 - [心跳、告警恢复和录像诊断](NebulaVision/docs/心跳与录像恢复.md) 记录故障复现、代码路线、回归结果及限制。
 
 - [报告与学习文档目录](NebulaVision/docs/README.md)：设计报告、阶段讲解、面试问答、迁移和问题修复。

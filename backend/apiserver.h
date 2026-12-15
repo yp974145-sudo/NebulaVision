@@ -1,6 +1,7 @@
 #ifndef APISERVER_H
 #define APISERVER_H
 #include <QObject>
+#include "auth/loginservice.h"
 #include <QHttpServer>
 #include <QTcpServer>
 #include <QJsonObject>
@@ -23,9 +24,8 @@ public:
     bool listen();
 private:
     QHttpServerResponse handle(const ApiRequest &request);
-    QMutex sessionMutex;
-    QHash<QString,QPair<qint64,QDateTime>> sessions;
-    QHash<QString,QPair<int,qint64>> loginAttempts;
+    LoginService loginService;
+    QMutex limitMutex;
     QHash<qint64,QPair<int,qint64>> fallbackLimits;
     QJsonObject config;
     QHttpServer http;

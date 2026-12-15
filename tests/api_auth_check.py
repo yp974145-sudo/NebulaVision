@@ -11,10 +11,16 @@ def call(path,body=None,token=''):
  except urllib.error.HTTPError as e:return e.code,json.load(e)
 accounts=json.loads(Path(sys.argv[1]).read_text(encoding='utf-8-sig'))
 assert call('/api/events')[0]==401
+assert call('/api/login')[0]==405
+assert call('/api/login',{})[0]==400
 assert call('/api/login',{'username':accounts['admin']['username'],'password':'wrong-test-value'})[0]==401
 tokens={}
 for role in ['admin','viewer']:
  code,data=call('/api/login',accounts[role]);assert code==200,(role,code);tokens[role]=data['token']
+ assert data["username"]==accounts[role]["username"] and data["userId"].isdigit()
+ assert data["token"] and 2<=data["expiresIn"]<=86400
+ code,me=call("/api/me",token=tokens[role])
+ assert code==200 and me["id"]==data["userId"] and me["admin"]==(role=="admin")
 assert call('/api/events?size=0',token=tokens['admin'])[0]==400
 assert call('/api/events?date=not-a-date',token=tokens['admin'])[0]==400
 assert call('/api/events',token=tokens['admin'])[0]==200
@@ -24,4 +30,6 @@ assert call('/api/logout',{},tokens['viewer'])[0]==200
 assert call('/api/events',token=tokens['viewer'])[0]==401
 if '--expiry' in sys.argv:
  time.sleep(3);assert call('/api/events',token=tokens['admin'])[0]==401
+else:
+ assert call('/api/logout',{},tokens['admin'])[0]==200
 print('PASS: login, bad password, unauthenticated, forbidden resource, admin access, logout, parameter errors'+(', expiry' if '--expiry' in sys.argv else ''))

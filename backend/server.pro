@@ -14,3 +14,5 @@ SOURCES += redisclient.cpp
 HEADERS += redisclient.h
 SOURCES += detectionjobs.cpp
 HEADERS += detectionjobs.h
+SOURCES += auth/logincontroller.cpp auth/loginservice.cpp auth/userrepository.cpp
+HEADERS += auth/logincontroller.h auth/loginservice.h auth/userrepository.h

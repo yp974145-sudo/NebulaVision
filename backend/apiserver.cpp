@@ -1,4 +1,5 @@
 #include "apiserver.h"
+#include "auth/logincontroller.h"
 #include "mediaadapter.h"
 #include "serverdb.h"
 #include "recorder.h"
@@ -32,7 +33,8 @@ static QHttpServerResponse fail(const QString &message,int code) {
     return reply(QJsonObject{{"error",message}},code);
 }
 // 每个工作请求拥有自己的连接；query必须在这个对象之前销毁。
-ApiServer::ApiServer(const QJsonObject &config):config(config) {
+ApiServer::ApiServer(const QJsonObject &config):
+    loginService(config.value("token_ttl_seconds").toInt(3600)), config(config) {
     QHttpServerConfiguration limits;limits.setMaximumBodySize(17*1024*1024);http.setConfiguration(limits);
     http.route("/health",[](){return reply(QJsonObject{{"status","ok"},{"service","NebulaVision C++ API"}});});
     QStringList paths={"/api/events","/api/cameras","/api/camera","/api/login","/api/logout","/api/me","/api/media/play","/api/media/publish","/internal/media/auth","/api/recordings","/api/recordings/capture","/api/recordings/file","/api/status","/api/cameras/heartbeat","/api/detections/start","/api/detections/job"};
@@ -59,6 +61,8 @@ bool ApiServer::listen() {
 QHttpServerResponse ApiServer::handle(const ApiRequest &request) {
     ServerDb connection(config);
     if(!connection.db.isOpen())return fail("database unavailable",503);
+    if(request.path=="/api/login")
+        return LoginController::handle(request.method,request.body,connection.db,loginService);
     QSqlQuery auth(connection.db);
     if(request.path=="/internal/media/auth") {
         if(request.method!=QHttpServerRequest::Method::Post)return fail("method",405);
@@ -67,13 +71,10 @@ QHttpServerResponse ApiServer::handle(const ApiRequest &request) {
         QJsonObject claims=MediaAdapter::verify(token,config.value("media_secret").toString());
         if(claims.isEmpty())return fail("media authentication required",401);
         if(claims.value("action")!=request.body.value("action") || claims.value("path")!=request.body.value("path"))return fail("media scope forbidden",403);
-        qint64 owner=0;
-        {
-            QMutexLocker lock(&sessionMutex);
-            auto session=sessions.value(claims.value("session").toString());
-            if(session.second<QDateTime::currentDateTimeUtc())return fail("media session expired",401);
-            owner=session.first;
-        }
+        const auto ownerSession=loginService.session(claims.value("session").toString());
+        if(!ownerSession.userId || ownerSession.expires<QDateTime::currentDateTimeUtc())
+            return fail("media session expired",401);
+        const qint64 owner=ownerSession.userId;
         auth.prepare("SELECT status FROM users WHERE id=?");auth.addBindValue(owner);
         if(!auth.exec() || !auth.next() || auth.value(0).toString()!="active")return fail("media account disabled",403);
         auth.prepare("SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.code='admin'");auth.addBindValue(owner);
@@ -86,60 +87,17 @@ QHttpServerResponse ApiServer::handle(const ApiRequest &request) {
         return reply(QJsonObject{{"expireAt",QDateTime::fromSecsSinceEpoch(qint64(claims.value("expires").toDouble()),Qt::UTC).toString(Qt::ISODate)}});
     }
 
-    if(request.path=="/api/login") {
-        if(request.method!=QHttpServerRequest::Method::Post)return fail("method not allowed",405);
-        QString username=request.body.value("username").toString();
-        QString password=request.body.value("password").toString();
-        if(username.isEmpty() || username.size()>64 || password.size()>256)return fail("invalid login",400);
-        {
-            QMutexLocker lock(&sessionMutex);
-            qint64 now=QDateTime::currentSecsSinceEpoch();
-            if(loginAttempts.size()>2048)loginAttempts.clear();
-            auto &attempt=loginAttempts[username];
-            if(now-attempt.second>60){attempt.first=0;attempt.second=now;}
-            if(++attempt.first>10)return fail("login rate exceeded",429);
-        }
-        auth.prepare("SELECT id,password_hash,status FROM users WHERE username=?");auth.addBindValue(username);
-        if(!auth.exec())return fail("login unavailable",503);
-        bool found=auth.next();
-        qint64 userId=found?auth.value(0).toLongLong():0;
-        QString stored=found?auth.value(1).toString():QString();
-        bool active=found && auth.value(2).toString()=="active";
-        QStringList parts=stored.split('$');
-        QByteArray salt=parts.size()==4?QByteArray::fromBase64(parts[2].toLatin1()):QByteArray(16,'x');
-        QByteArray expected=parts.size()==4?QByteArray::fromBase64(parts[3].toLatin1()):QByteArray(32,'x');
-        QByteArray derived=QPasswordDigestor::deriveKeyPbkdf2(QCryptographicHash::Sha256,password.toUtf8(),salt,200000,32);
-        unsigned difference=unsigned(derived.size()^expected.size());
-        for(int i=0;i<qMin(derived.size(),expected.size());i++)difference|=unsigned(uchar(derived[i])^uchar(expected[i]));
-        if(!active || parts.size()!=4 || parts[0]!="pbkdf2_sha256" || parts[1]!="200000" || difference!=0)return fail("invalid credentials",401);
-        QByteArray random(32,0);for(int i=0;i<random.size();i++)random[i]=char(QRandomGenerator::system()->generate()&255);
-        QString token=QString::fromLatin1(random.toBase64(QByteArray::Base64UrlEncoding|QByteArray::OmitTrailingEquals));
-        QString key=QString::fromLatin1(QCryptographicHash::hash(token.toUtf8(),QCryptographicHash::Sha256).toHex());
-        int ttl=qBound(2,config.value("token_ttl_seconds").toInt(3600),86400);
-        {
-            QMutexLocker lock(&sessionMutex);
-            for(auto it=sessions.begin();it!=sessions.end();) {
-                if(it.value().second<QDateTime::currentDateTimeUtc())it=sessions.erase(it);else ++it;
-            }
-            if(sessions.size()>=1024)return fail("session capacity reached",503);
-            sessions[key]={userId,QDateTime::currentDateTimeUtc().addSecs(ttl)};
-        }
-        auth.prepare("UPDATE users SET last_login_at=UTC_TIMESTAMP() WHERE id=?");auth.addBindValue(userId);auth.exec();
-        return reply(QJsonObject{{"token",token},{"userId",QString::number(userId)},{"username",username},{"expiresIn",ttl}});
-    }
     if(!request.token.startsWith("Bearer "))return fail("authentication required",401);
-    QString key=QString::fromLatin1(QCryptographicHash::hash(request.token.mid(7).toUtf8(),QCryptographicHash::Sha256).toHex());
-    qint64 userId=0;
-    {
-        QMutexLocker lock(&sessionMutex);
-        if(!sessions.contains(key))return fail("invalid session",401);
-        auto session=sessions.value(key);
-        if(session.second<QDateTime::currentDateTimeUtc()){sessions.remove(key);return fail("expired session",401);}
-        userId=session.first;
-        if(request.path=="/api/logout") {
-            if(request.method!=QHttpServerRequest::Method::Post)return fail("method not allowed",405);
-            sessions.remove(key);return reply(QJsonObject{{"loggedOut",true}});
-        }
+    const QString key=LoginService::sessionKey(request.token.mid(7));
+    const bool logout=request.path=="/api/logout";
+    const bool post=request.method==QHttpServerRequest::Method::Post;
+    const auto current=loginService.session(key,logout && post);
+    if(!current.userId)return fail("invalid session",401);
+    if(current.expires<QDateTime::currentDateTimeUtc())return fail("expired session",401);
+    const qint64 userId=current.userId;
+    if(logout){
+        if(!post)return fail("method not allowed",405);
+        return reply(QJsonObject{{"loggedOut",true}});
     }
     auth.prepare("SELECT status FROM users WHERE id=?");auth.addBindValue(userId);
     if(!auth.exec() || !auth.next() || auth.value(0).toString()!="active")return fail("account disabled",401);
@@ -154,7 +112,7 @@ QHttpServerResponse ApiServer::handle(const ApiRequest &request) {
     if(redisOk){if(rate.toLongLong()>limit)return fail("rate limit exceeded",429);}
     else {
         // Redis故障时仍有进程内保护，但不宣称跨进程共享限流。
-        QMutexLocker lock(&sessionMutex);auto &counter=fallbackLimits[userId];qint64 minute=QDateTime::currentSecsSinceEpoch()/60;
+        QMutexLocker lock(&limitMutex);auto &counter=fallbackLimits[userId];qint64 minute=QDateTime::currentSecsSinceEpoch()/60;
         if(counter.second!=minute){counter={0,minute};}if(++counter.first>limit)return fail("local rate limit exceeded",429);
     }
     if(request.path=="/api/cameras/register") {
@@ -314,7 +272,7 @@ QHttpServerResponse ApiServer::handle(const ApiRequest &request) {
             if(!auth.exec() || !auth.next())return fail("camera forbidden",403);
         }
         QDateTime expires=QDateTime::currentDateTimeUtc().addSecs(3600);
-        {QMutexLocker lock(&sessionMutex);expires=qMin(expires,sessions.value(key).second);}
+        expires=qMin(expires,current.expires);
         QJsonObject claims{{"session",key},{"cameraId",QString::number(camera)},{"path",path},
             {"action",publishing?"publish":"read"},{"expires",double(expires.toSecsSinceEpoch())}};
         QString token=MediaAdapter::sign(claims,config.value("media_secret").toString());

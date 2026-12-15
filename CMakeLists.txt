@@ -15,7 +15,11 @@ target_link_libraries(class15 PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Sql Q
 if(WIN32)
     set_target_properties(class15 PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
-add_executable(nebulavision_server backend/main.cpp backend/apiserver.cpp backend/mediaadapter.cpp backend/recorder.cpp backend/redisclient.cpp backend/detectionjobs.cpp backend/apiserver.h
+add_executable(nebulavision_server
+    backend/auth/logincontroller.cpp backend/auth/logincontroller.h
+    backend/auth/loginservice.cpp backend/auth/loginservice.h
+    backend/auth/userrepository.cpp backend/auth/userrepository.h
+    backend/main.cpp backend/apiserver.cpp backend/mediaadapter.cpp backend/recorder.cpp backend/redisclient.cpp backend/detectionjobs.cpp backend/apiserver.h
     backend/mediaadapter.h backend/recorder.h backend/recordingfailure.h backend/redisclient.h backend/detectionjobs.h backend/serverdb.h)
 target_link_libraries(nebulavision_server PRIVATE Qt6::Core Qt6::Sql Qt6::Network Qt6::Concurrent Qt6::HttpServer)
 # 本机 MinGW 调试复用现有的 Qt 和 MySQL 驱动，独立命名以保留 qmake 演示程序。
