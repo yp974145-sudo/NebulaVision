@@ -25,6 +25,14 @@ def main():
         subprocess.run([sys.executable, str(script), str(resource), "--stop"], check=True, timeout=30, creationflags=flags)
         print("Services stopped.", flush=True)
         return
+    # 允许先在 Qt Creator 单独调试 API，再启动客户端。不要接管手动启动的服务。
+    if "--from-ide" in sys.argv and not state.exists():
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:18880/health", timeout=1) as response:
+                if json.load(response).get("service") == "NebulaVision C++ API":
+                    return
+        except (OSError, ValueError):
+            pass
     with (runtime / "launcher.log").open("ab", buffering=0) as log:
         process = subprocess.Popen([sys.executable, str(script), str(resource), "--supervise", "--no-client"],
             creationflags=flags, stdout=log, stderr=log, cwd=runtime)

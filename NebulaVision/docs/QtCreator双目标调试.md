@@ -14,11 +14,13 @@
 
 3. 继续运行到第 17 行完成监听后，再访问 http://127.0.0.1:18880/health。返回 ok 只表示 HTTP 服务能响应。不要在断点暂停时等请求返回。
 
-4. 停止调试，切换到 class15，在根目录 main.cpp 第 10 行重复练习。QApplication 负责界面，后端的 QCoreApplication 负责无界面事件循环。
+4. 停止调试，切换到 class15，在根目录 main.cpp 的 QApplication a(argc, argv) 这一行重复练习。QApplication 负责界面，后端的 QCoreApplication 负责无界面事件循环。
 
 ## 两种启动方式
 
-单独按 F5 适合跟踪一个程序。想连同 Redis、媒体和检测服务一起运行，先退出独立进程，构建两端后双击 scripts/start-debug.cmd。它依赖本机已有的 x 目录、MySQL、驱动与私有配置。关闭窗口后用 x 里的“停止后端.cmd”收尾。
+日常运行选 class15，按 Ctrl+R，调试按 F5。Windows 本机 MinGW Debug 在配置时检测到 bin-qt6 的 MySQL 驱动和同级 x/start-demo.ps1 后，会先构建 API。main.cpp 的 prepareLocalServices 在显示主窗口后通过 QProcess 异步调用 demo_launcher.py --services-only --from-ide，等待标题中的后台检查提示消失再登录。退出客户端后服务继续运行，方便再次调试。要重新链接后端或单独调试后端，先用 x 目录的“停止后端.cmd”停止这套服务。
+
+如果手动运行了 nebulavision_server，客户端会复用已响应的本机 API，不再拉起配套服务。设置 NEBULAVISION_API_URL 可以跳过自动启动。只读数据库检查、qmake 和发布配置不受影响。也可以先退出独立进程，构建两端后双击 scripts/start-debug.cmd。它依赖本机已有的 x 目录、MySQL、驱动与私有配置。关闭窗口后用 x 里的“停止后端.cmd”收尾。
 
 ## 工程和脚本怎样配合
 
@@ -38,7 +40,7 @@ scripts/demo_launcher.py 等待服务就绪，校验已记录进程的身份与 
 
 Qt Creator 工程树和运行列表均显示两个目标。MinGW Debug 构建成功，GDB 命中两个入口。隔离配置下 /health 返回 200，客户端 --check-dev-db 只读检查退出码为 0。模拟测试覆盖缺文件、变量传递和后台版本冲突。
 
-README.md 补充了开发入口。没有修改业务代码、账号或密码。本次未验收完整演示登录、摄像头、MSVC 和 Linux。完整启动还依赖本机外部资源。
+2026-12-15 补测：先停止托管后台，分别从 Qt Creator 通过 F5 和 Ctrl+R 启动 class15。两轮均打开监控系统主页面，状态文件显示 ready=true，API 为 nebulavision_server_cmake_debug.exe。启动器进程单独清除 PYTHONHOME 和 PYTHONPATH，避免继承调试器的 Python 环境。README.md 补充了开发入口。没有修改业务代码、账号或密码。本次未验收完整演示登录、摄像头、MSVC 和 Linux。完整启动还依赖本机外部资源。
 
 ## 面试自测与追问
 

@@ -4,7 +4,7 @@
 
 ## Windows 本机调试
 
-[第一次调试前后端](NebulaVision/docs/QtCreator双目标调试.md)。选 Qt 6.11.2 MinGW 64 位 Debug，按 Ctrl+B 构建，Ctrl+T 切换 `class15` 和 `nebulavision_server`。有本机 bin-qt6 驱动与同级 x 运行环境时，构建后可用 `scripts/start-debug.cmd` 启动整套调试版。切换版本前关闭客户端并停止旧后台。原演示脚本仍使用 qmake 程序。
+[第一次调试前后端](NebulaVision/docs/QtCreator双目标调试.md)。选 Qt 6.11.2 MinGW 64 位 Debug，按 Ctrl+B 构建，Ctrl+T 切换 `class15` 和 `nebulavision_server`。想看监控界面，请选 **class15** 后按 Ctrl+R 或 F5。Windows 本机 MinGW Debug 构建在已有 bin-qt6 驱动与同级 x 运行环境时会检查并按需启动后台。窗口标题恢复为“监控系统主页面”后再登录。选 nebulavision_server 只启动 API，没有界面。构建后也可用 `scripts/start-debug.cmd` 启动整套调试版。切换版本前关闭客户端并停止旧后台。原演示脚本仍使用 qmake 程序。
 
 ## 文档从这里看
 
