@@ -43,6 +43,9 @@ ApiServer::ApiServer(const QJsonObject &config):
             ApiRequest snapshot;
             snapshot.path=request.url().path();snapshot.method=request.method();
             snapshot.query=request.query();snapshot.body=QJsonDocument::fromJson(request.body()).object();
+            // No strong validator yet. If-Range must fall back to the complete representation.
+            if (snapshot.path == "/api/recordings/file" && request.value("If-Range").isEmpty())
+                snapshot.recordingRange = request.headers().combinedValue("Range");
             snapshot.token=QString::fromUtf8(request.value("Authorization"));
             // 工作线程执行数据库操作，HTTP事件循环不等待同步SQL。
             return QtConcurrent::run([this,snapshot](){return handle(snapshot);});

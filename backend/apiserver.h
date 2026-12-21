@@ -17,6 +17,7 @@ struct ApiRequest {
     QJsonObject body;
     QUrlQuery query;
     QString token;
+    QByteArray recordingRange;
 };
 class ApiServer : public QObject {
 public:

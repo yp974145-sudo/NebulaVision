@@ -49,3 +49,18 @@ agent/retrieval.py 只处理白名单内的 7 份技术文档。使用 BGE 中�
 Windows 检出可能将 LF 转换成 CRLF，导致字节摘要不同。查询时接受当前文件原始字节和统一 LF、CRLF 两种形式。按来源名与版本成对过滤，并且要求公开可见，避免旧内容占满前三位。展示前再次读取来源版本。实际改字、删除文件仍会使旧证据失效；内容变更后应重建索引。
 
 配置 agent 和 rag-python 的 Python 导入路径后，运行 python -B tests/retrieval_check.py 资源目录 空白临时目录 NebulaVision/docs。回归使用索引副本，检查登录、Redis、录像三道来源题，插入一条私有结果与三条过期高分结果，验证换行变化、内容修改和来源删除。
+
+## 录像按字节读取
+
+GET /api/recordings/file?id=录像编号 沿用原来的登录、录像归属、ready 状态与 64 MiB 限制。未带 Range 时仍返回 200。下列示例假定文件有 1000 字节。
+
+| Range | 状态 | Content-Range |
+| --- | --- | --- |
+| bytes=0-511 | 206 | bytes 0-511/1000 |
+| bytes=512- | 206 | bytes 512-999/1000 |
+| bytes=-32 | 206 | bytes 968-999/1000 |
+| bytes=1000- | 416 | bytes */1000 |
+
+偏移从 0 开始，右端点算在内。只支持单区间，多个区间返回 416。未知单位或带 If-Range 时回退到完整下载，收到 200 时调用方必须覆盖旧数据。当前没有强版本标识，不能保证跨版本拼接安全。客户端仍然整段下载，不会自动续传。每次只读取所请求区间，响应仍在内存组装。
+
+启用 NEBULAVISION_LOCAL_CHECKS 后构建 recording_range_check，再运行 ctest --test-dir build-net -R recording_range_check --output-on-failure。测试通过本机 HTTP 取回前四字节和剩余内容，比对拼接结果与原文件，覆盖异常范围、缺失和超限文件。tests/linux_acceptance.py 另用真实录像验证鉴权、区间、拼接和 If-Range 回退。

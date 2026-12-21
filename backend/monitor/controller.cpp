@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "recordingdownload.h"
 #include "../apiserver.h"
 namespace Monitor {
 // 保留原来两个列表对空 size 参数的不同处理。
@@ -41,7 +42,7 @@ static Result dispatch(const ApiRequest &r, Service &service, const QString &key
 
 QHttpServerResponse handle(const ApiRequest &request, Service &service, const QString &sessionKey) {
     const Result result = dispatch(request, service, sessionKey);
-    if (!result.file.isEmpty()) return QHttpServerResponse::fromFile(result.file);
+    if (!result.file.isEmpty()) return recordingDownload(result.file, request.recordingRange);
     return QHttpServerResponse(result.data, static_cast<QHttpServerResponder::StatusCode>(result.status));
 }
 } // namespace Monitor

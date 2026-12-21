@@ -74,6 +74,29 @@ try:
     event=next(e for e in call('/api/events?size=100',token=admin)[1]['events'] if e['cameraName']==device['name'] and e['type']=='gesture_open_palm');recording=event['recordingId'];assert int(recording)>0
     assert call('/api/recordings/file?id='+recording)[0]==401;assert call('/api/recordings/file?id='+recording,token=viewer)[0]==404
     code,data=call('/api/recordings/file?id='+recording,token=admin);assert code==200 and len(data)>1000
+    def recording_part(token, span, expected, content_range=None, validator=None):
+        headers={'Range':span}
+        if token:headers['Authorization']='Bearer '+token
+        if validator:headers['If-Range']=validator
+        req=urllib.request.Request('http://127.0.0.1:18880/api/recordings/file?id='+recording,headers=headers)
+        try:
+            response=urllib.request.urlopen(req,timeout=10)
+        except urllib.error.HTTPError as exc:
+            response=exc
+        with response:
+            assert response.code==expected
+            assert response.headers.get('Content-Range')==content_range
+            return response.read()
+    recording_part('', 'bytes=0-99',401)
+    recording_part(viewer,'bytes=0-99',404)
+    size=len(data)
+    part=recording_part(admin,'bytes=0-511',206,f'bytes 0-511/{size}')
+    tail=recording_part(admin,'bytes=512-',206,f'bytes 512-{size-1}/{size}')
+    assert part+tail==data
+    assert recording_part(admin,'bytes=-32',206,f'bytes {size-32}-{size-1}/{size}')==data[-32:]
+    recording_part(admin,f'bytes={size}-',416,f'bytes */{size}')
+    assert recording_part(admin,'bytes=512-',200,validator='"unknown"')==data
+    passed('recording byte ranges, exact reconstruction, If-Range fallback and access checks')
     sample=out/'evidence-check.mp4';sample.write_bytes(data);run([ffmpeg,'-hide_banner','-loglevel','error','-i',sample,'-frames:v','1','-f','null','-']);passed('authorized evidence download and actual decode; unauthorized download denied')
     wait(lambda:socket.create_connection(('127.0.0.1',18551),1).close() is None)
     rpc=run([sys.executable,root/'detector/rpc_client.py'],input=json.dumps({'jobId':'linux_person_check','path':str(resources/'models/person.jpg'),'mode':'onnx','threshold':.25,'roi':[],'secret':rpc_secret,'timeout':5}),text=True,capture_output=True,env=env)
