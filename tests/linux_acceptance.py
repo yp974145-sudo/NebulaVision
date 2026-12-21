@@ -61,6 +61,10 @@ try:
     admin=call('/api/login',accounts['admin'])[1]['token'];viewer=call('/api/login',accounts['viewer'])[1]['token'];assert call('/api/me',token=admin)[1]['admin']
     device={'name':'Linux CI public sample','sourceType':'local','sourceKey':hashlib.sha256(b'isolated-linux-public-sample').hexdigest()}
     assert call('/api/cameras/register',device,viewer)[0]==403;camera=call('/api/cameras/register',device,admin)[1]['id'];assert call('/api/cameras/register',device,admin)[1]['id']==camera;assert call('/api/cameras',token=viewer)[1]['cameras']==[];passed('login, invalid password, anonymous and viewer permission checks')
+    wait(lambda:call('/api/cameras/heartbeat',{'cameraId':str(camera),'ttl':30},admin)[0]==200)
+    status=next(c for c in call('/api/cameras',token=admin)[1]['cameras'] if c['id']==camera)
+    assert status['status']=='online' and status['statusSource']=='redis'
+    passed('native TCP Redis heartbeat SET and pipelined GET')
     result=run(['xvfb-run','-a',build/'linux_gui_acceptance',resources,camera,clip],env=env,capture_output=True,text=True,timeout=180)
     (out/'gui.log').write_text(result.stdout+'\n'+result.stderr)
     for marker in ['LINUX_CJK_FONT=PASS','LINUX_MONITOR_FRAMES=PASS','LINUX_REAL_GESTURE_AND_CLIP=PASS','LINUX_IN_PAGE_REPLAY_SEEK_2X=PASS','LINUX_RETRY_RECOVERY_EMPTY_SELECTION_SEQUENCE=PASS']:assert marker in result.stdout,marker
@@ -76,7 +80,11 @@ try:
     detected=json.loads(rpc.stdout);assert detected['synthetic'] is False and detected['modelVersion']==model_version and len(detected['detections'])>=1;passed('real YOLO person inference through Python gRPC adapter')
     code,job=call('/api/detections/start',{'recordingId':recording,'jobKey':'linux_'+uuid.uuid4().hex,'threshold':.25},admin);assert code==202
     wait(lambda:call('/api/detections/job?id='+job['id'],token=admin)[1]['status'] not in ['queued','running'])
-    assert call('/api/detections/job?id='+job['id'],token=admin)[1]['status']=='succeeded';passed('C++ recording detection job through real gRPC service')
+    completed=call('/api/detections/job?id='+job['id'],token=admin)[1]
+    assert completed['status']=='succeeded'
+    timing=completed['result']['timing']
+    assert timing['queueMs']>=0 and timing['adapterMs']>=timing['rpcMs']>=0
+    passed('C++ recording detection job through real gRPC service with queue, adapter and RPC timing')
     sql("USE nebulavision_dev; INSERT INTO recordings(camera_id,started_at,object_key,status) VALUES (%s,UTC_TIMESTAMP(3),'ci-interrupted.mp4','writing');"%camera)
     server.terminate();server.wait(timeout=10);server=spawn('server',[build/'nebulavision_server'],env);wait(lambda:call('/health')[0]==200)
     assert sql("SELECT status FROM nebulavision_dev.recordings WHERE object_key='ci-interrupted.mp4'")=='interrupted';assert call('/api/me',token=admin)[0]==401;passed('backend restart, interrupted recording recovery and old session invalidation')

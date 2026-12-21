@@ -1,6 +1,5 @@
+#include "loopbacktcp.h"
 #include "redisclient.h"
-#include <QDeadlineTimer>
-#include <QTcpSocket>
 #include <algorithm>
 
 namespace {
@@ -26,39 +25,27 @@ struct Reply {
 
 // Blocking only in a request worker. A single deadline covers all fragments and batches.
 class Session {
-    QTcpSocket socket;
-    QDeadlineTimer deadline{1100};
+    Network::LoopbackTcp socket{1100};
     QByteArray buffer;
     qsizetype cursor = 0;
 
     bool receive() {
-        if (deadline.hasExpired()) return false;
-        if (!socket.bytesAvailable() && !socket.waitForReadyRead(int(deadline.remainingTime())))
-            return false;
-        const auto bytes = socket.read(16384);
-        buffer += bytes;
-        return !bytes.isEmpty();
-    }
-
-public:
-    bool open(int port) {
-        if (port < 1 || port > 65535) return false;
-        socket.setReadBufferSize(65536);
-        socket.connectToHost(QHostAddress::LocalHost, quint16(port));
-        return socket.waitForConnected(300);
-    }
-
-    bool sendCommands(const QByteArray &bytes) {
-        if (deadline.hasExpired() || socket.write(bytes) != bytes.size()) return false;
-        while (socket.bytesToWrite() > 0) {
-            if (deadline.hasExpired() || !socket.waitForBytesWritten(int(deadline.remainingTime())))
-                return false;
-        }
+        char chunk[16384];
+        const int n = socket.receive(chunk, sizeof(chunk));
+        if (n <= 0) return false;
+        buffer.append(chunk, n);
         return true;
     }
 
+public:
+    bool open(int port) { return socket.open(port); }
+
+    bool sendCommands(const QByteArray &bytes) {
+        return socket.sendAll(bytes.constData(), bytes.size());
+    }
+
     Reply next(int limit = MaxBulk) {
-        if (deadline.hasExpired()) return {};
+        if (socket.expired()) return {};
         if (cursor >= 16384) {
             buffer.remove(0, cursor);
             cursor = 0;

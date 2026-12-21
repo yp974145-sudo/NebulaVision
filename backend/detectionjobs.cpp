@@ -8,12 +8,18 @@
 #include <QFileInfo>
 #include "detectionpool.h"
 #include <QDateTime>
+#include <QElapsedTimer>
 void DetectionJobs::start(const QJsonObject &config,const QString &id,const QString &recording,const QString &path,float threshold,const QJsonArray &roi) {
     Q_UNUSED(recording);
-    (void)QtConcurrent::run(&Detection::pool(), [config,id,path,threshold,roi]() {
+    QElapsedTimer queued;
+    queued.start();
+    (void)QtConcurrent::run(&Detection::pool(), [config,id,path,threshold,roi,queued]() {
+        const auto queueMs = queued.elapsed();
         ServerDb connection(config);QSqlQuery query(connection.db);
         query.prepare("UPDATE detection_jobs SET status='running' WHERE id=?");query.addBindValue(id);query.exec();
         QString error;QJsonObject result;
+        QElapsedTimer adapter;
+        adapter.start();
         {
             QProcess process;QProcessEnvironment environment=QProcessEnvironment::systemEnvironment();environment.insert("PYTHONPATH",config.value("python_packages").toString());environment.insert("PYTHONDONTWRITEBYTECODE","1");process.setProcessEnvironment(environment);
             process.setStandardErrorFile(QProcess::nullDevice());
@@ -38,6 +44,11 @@ void DetectionJobs::start(const QJsonObject &config,const QString &id,const QStr
                 } else {process.kill();process.waitForFinished(1000);error="DEADLINE_EXCEEDED";}
             } else error="RPC_ADAPTER_UNAVAILABLE";
         }
+        // adapterMs includes process startup and the gRPC call. Never add rpcMs twice.
+        QJsonObject timing{{"queueMs", queueMs}, {"adapterMs", adapter.elapsed()}};
+        const auto rpcMs = result.take("rpcMs");
+        if (rpcMs.isDouble() && rpcMs.toDouble() >= 0) timing["rpcMs"] = rpcMs;
+        result["timing"] = timing;
         bool saved=false;
         if(error.isEmpty()) {
             // 不信任RPC返回的任意结构；真实模式必须与固定模型版本匹配。

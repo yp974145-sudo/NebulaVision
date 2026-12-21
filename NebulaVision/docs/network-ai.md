@@ -2,9 +2,9 @@
 
 ## 为什么一次查 129 个状态
 
-原先列表逐台连接 Redis 并等待 GET。现在 cameraservice.cpp 按已授权设备的顺序生成键，redisclient.cpp 用一个请求内的 QTcpSocket 每批发送至多 128 条 GET。129 条恰好跨批，测试服务只接收一条连接，先等待 128 条命令再回复，随后在同一连接上等待最后一条。这里统计的是心跳查询连接，不包括接口限流。命令数仍为 129，未测线上延迟。
+原先列表逐台连接 Redis 并等待 GET。现在 cameraservice.cpp 按已授权设备的顺序生成键，redisclient.cpp 用一个请求内的原生 TCP 连接 每批发送至多 128 条 GET。129 条恰好跨批，测试服务只接收一条连接，先等待 128 条命令再回复，随后在同一连接上等待最后一条。这里统计的是心跳查询连接，不包括接口限流。命令数仍为 129，未测线上延迟。
 
-TCP 的一次读取可能只包含半个长度头，也可能包含几条回复。Session::next 保留未消费字节，先找 CRLF，再按字节长度读取正文和尾部 CRLF。只支持所需 RESP2 子集。只有 online 返回在线，空键返回离线。单条 Redis 错误保留该位置为未知，畸形帧或断流则保留已确认结果，剩余项为未知。连接上限 300 ms，整次会话共享 1100 ms 预算。仍使用工作线程阻塞 I/O，未引入原生 epoll。断线后不自动重发有副作用的命令。
+TCP 的一次读取可能只包含半个长度头，也可能包含几条回复。Session::next 保留未消费字节，先找 CRLF，再按字节长度读取正文和尾部 CRLF。只支持所需 RESP2 子集。只有 online 返回在线，空键返回离线。单条 Redis 错误保留该位置为未知，畸形帧或断流则保留已确认结果，剩余项为未知。连接上限 300 ms，整次会话共享 1100 ms 预算。套接字使用非阻塞模式，单个工作线程在 poll 或 WSAPoll 中等待就绪。每个请求只管理一个套接字，没有引入 epoll。断线后不自动重发有副作用的命令。
 
 ## 为什么要把排队和执行分开
 
@@ -26,4 +26,18 @@ python -B tests/deepseek_check.py
 
 默认 CTest 用本机 TCP 测试服务覆盖分片、合包、异常长度、断线和超时，用 8 个模拟任务验证两个执行位。它不连接业务数据库。可选验证使用单独的测试 Redis 实例，先设置 nv:test:online 为 online，确保 nv:test:absent 不存在，再运行 network_ai_check --redis 端口号。模型校验入口为 network_ai_check --onnx 回包文件 模型版本，要求来自 job-7 的真实非空检测结果，JSON 格式见 detector/rpc_client.py。
 
-Windows Qt 6.11.2 MinGW 本机开发版本连续三轮通过。另用 person-demo.mp4 在 0.3 秒抽帧，YOLOv5n ONNX CPU 推理阈值 0.25，得到两个行人框，经 Protobuf 往返和适配器格式转换后通过 C++ 回包校验。此项为分段验证，未覆盖独立 gRPC 传输、真实 Redis 或 MySQL 落库。工作区断开后依据相同基线恢复的分支尚需重新构建。
+Windows Qt 6.11.2 MinGW 本机开发版本连续三轮通过。另用 person-demo.mp4 在 0.3 秒抽帧，YOLOv5n ONNX CPU 推理阈值 0.25，得到两个行人框，经 Protobuf 往返和适配器格式转换后通过 C++ 回包校验。此项为分段验证，未覆盖独立 gRPC 传输、真实 Redis 或 MySQL 落库。恢复后本机源码树与 GitHub 6b6b1e9 一致，该基线 Linux 验收也已通过。
+
+## 原生 Socket 与推理耗时
+
+backend/loopbacktcp.h 只允许连接 IPv4 回环地址。Linux 使用 SOCK_NONBLOCK、SOCK_CLOEXEC 和 MSG_NOSIGNAL，Windows 使用 Winsock 的 FIONBIO。连接可写后还要查 SO_ERROR。sendAll 按实际发送量前进，暂不可写时等待；recv 返回零表示对端关闭。套接字归单个不可复制的对象所有，析构时释放。Qt HTTP 入口不变。
+
+Windows Qt 6.11.2 Release 下 network_ai_check 连续三轮通过，包含 150000 字节 ECHO 往返和无效端口测试。每轮使用本机 TCP 测试端。测试耗时不能当成业务吞吐量。
+
+在已配置检测依赖的环境运行以下命令可单独验证 FFmpeg、ONNX、Protobuf 和 C++ 回包校验。示例视频应在 0.3 秒有可见行人。
+
+~~~sh
+python -B tests/onnx_reply_check.py build-net/network_ai_check MODEL.onnx SAMPLE.mp4 ffmpeg
+~~~
+
+Windows 请给可执行文件加 .exe 后缀。GET /api/detections/job?id=任务编号 的成功结果新增 result.timing。queueMs 从投递线程池到开始执行，adapterMs 从准备进程到读取并校验回包，rpcMs 从 Python 发起调用到结果转换完成，包含服务端处理。rpcMs 是 adapterMs 的一部分，不能相加。数据库访问、HTTP 往返和客户端轮询不在这些计时中。失败时或旧适配器可能没有 rpcMs。排队长时先检查积压，adapterMs 明显大于 rpcMs 时再评估常驻适配器。

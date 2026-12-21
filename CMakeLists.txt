@@ -32,6 +32,9 @@ add_executable(nebulavision_server
     backend/main.cpp backend/apiserver.cpp backend/mediaadapter.cpp backend/recorder.cpp backend/redisclient.cpp backend/detectionjobs.cpp backend/apiserver.h
     backend/mediaadapter.h backend/recorder.h backend/recordingfailure.h backend/redisclient.h backend/detectionjobs.h backend/serverdb.h)
 target_link_libraries(nebulavision_server PRIVATE Qt6::Core Qt6::Sql Qt6::Network Qt6::Concurrent Qt6::HttpServer)
+if(WIN32)
+    target_link_libraries(nebulavision_server PRIVATE ws2_32)
+endif()
 # 本机 MinGW 调试复用现有的 Qt 和 MySQL 驱动，独立命名以保留 qmake 演示程序。
 if(WIN32 AND MINGW AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bin-qt6/sqldrivers/qsqlmysql.dll")
     # 本机调试客户端也需要对应的 API 程序。发布包和其他平台不自动拉起服务。
@@ -69,6 +72,9 @@ if(NEBULAVISION_LOCAL_CHECKS)
     add_executable(network_ai_check tests/network_ai_check.cpp backend/redisclient.cpp)
     target_include_directories(network_ai_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(network_ai_check PRIVATE Qt6::Core Qt6::Network)
+    if(WIN32)
+        target_link_libraries(network_ai_check PRIVATE ws2_32)
+    endif()
     add_test(NAME network_ai_check COMMAND network_ai_check)
     set_tests_properties(network_ai_check PROPERTIES TIMEOUT 20)
 endif()

@@ -4,7 +4,7 @@
 
 ## 网络与 AI 检测
 
-设备列表通过一条 TCP 连接分批查询 Redis 心跳。录像检测使用独立双线程池，校验任务编号、模拟标志与 ONNX 模型版本。详见[网络与检测回归](NebulaVision/docs/network-ai.md)。
+设备列表通过原生非阻塞 Socket 分批查询 Redis 心跳。检测结果的 timing 字段记录排队、适配器与 gRPC 耗时。录像检测使用独立双线程池，校验任务编号、模拟标志与 ONNX 模型版本。详见[网络与检测回归](NebulaVision/docs/network-ai.md)。
 
 ## 四路预览实测
 

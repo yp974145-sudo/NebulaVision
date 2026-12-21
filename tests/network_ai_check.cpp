@@ -39,6 +39,9 @@ static void exchangeWithPeer(Client client, Peer peer) {
 }
 
 static void network() {
+    CHECK(RedisClient::presence(0, {"x"}).first() == P::Unknown);
+    CHECK(RedisClient::presence(65536, {"x"}).first() == P::Unknown);
+    CHECK(RedisClient::presence(0, {}).isEmpty());
     const QByteArray get = "*2\r\n$3\r\nGET\r\n$1\r\nx\r\n";
     const QByteArray online = "$6\r\nonline\r\n";
     exchangeWithPeer([](int port) {
@@ -78,6 +81,17 @@ static void network() {
     }, [&](QTcpSocket &s) {
         expectBytes(s, get);
         CHECK(s.waitForDisconnected(2200));
+    });
+    // Cross the 64 KiB send chunk and the 16 KiB receive buffer boundaries.
+    const QByteArray payload(150000, 'z');
+    exchangeWithPeer([&](int port) {
+        bool ok = false;
+        auto value = RedisClient::command(port, {"ECHO", QString::fromLatin1(payload)}, &ok);
+        CHECK(ok && value.toString().toLatin1() == payload);
+    }, [&](QTcpSocket &s) {
+        const QByteArray body = "$150000\r\n" + payload + "\r\n";
+        expectBytes(s, "*2\r\n$4\r\nECHO\r\n" + body);
+        sendBytes(s, body);
     });
     for (auto bytes : QList<QByteArray>{"+OK\r\n",":42\r\n","$-1\r\n","-ERR\r\n","+OK"}) {
         exchangeWithPeer([&](int port) {
