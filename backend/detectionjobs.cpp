@@ -6,18 +6,15 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QFileInfo>
-#include <QSemaphore>
+#include "detectionpool.h"
 #include <QDateTime>
-static QSemaphore detectorSlots(2);
 void DetectionJobs::start(const QJsonObject &config,const QString &id,const QString &recording,const QString &path,float threshold,const QJsonArray &roi) {
     Q_UNUSED(recording);
-    (void)QtConcurrent::run([config,id,path,threshold,roi]() {
-        bool acquired=detectorSlots.tryAcquire();
+    (void)QtConcurrent::run(&Detection::pool(), [config,id,path,threshold,roi]() {
         ServerDb connection(config);QSqlQuery query(connection.db);
         query.prepare("UPDATE detection_jobs SET status='running' WHERE id=?");query.addBindValue(id);query.exec();
         QString error;QJsonObject result;
-        if(!acquired)error="RESOURCE_EXHAUSTED";
-        else {
+        {
             QProcess process;QProcessEnvironment environment=QProcessEnvironment::systemEnvironment();environment.insert("PYTHONPATH",config.value("python_packages").toString());environment.insert("PYTHONDONTWRITEBYTECODE","1");process.setProcessEnvironment(environment);
             process.setStandardErrorFile(QProcess::nullDevice());
             process.start(config.value("python").toString(),QStringList()<<config.value("rpc_client").toString());
@@ -30,8 +27,13 @@ void DetectionJobs::start(const QJsonObject &config,const QString &id,const QStr
                     if(output.size()>1024*1024)error="RESPONSE_TOO_LARGE";
                     else {
                         result=QJsonDocument::fromJson(output).object();
-                        if(process.exitCode()!=0 || result.contains("error"))error=result.value("error").toString("RPC_FAILED");
-                        else if(!result.value("detections").isArray())error="INVALID_RPC_RESPONSE";
+                        if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0 || result.contains("error")) {
+                            error = result.value("error").toString();
+                            if (error.isEmpty()) error = "RPC_FAILED";
+                        } else {
+                            error = Detection::checkReply(result, id, config);
+                        }
+                        if (!error.isEmpty()) result = {}; // never expose an unverified payload
                     }
                 } else {process.kill();process.waitForFinished(1000);error="DEADLINE_EXCEEDED";}
             } else error="RPC_ADAPTER_UNAVAILABLE";
@@ -40,8 +42,6 @@ void DetectionJobs::start(const QJsonObject &config,const QString &id,const QStr
         if(error.isEmpty()) {
             // 不信任RPC返回的任意结构；真实模式必须与固定模型版本匹配。
             QJsonArray detections=result.value("detections").toArray();
-            if(config.value("detection_mode").toString()=="onnx" &&
-               (result.value("synthetic").toBool(true) || result.value("modelVersion").toString()!=config.value("model_version").toString()))error="MODEL_MISMATCH";
             for(const QJsonValue &value:detections){
                 QJsonObject box=value.toObject();
                 double confidence=box.value("confidence").toDouble(-1);
@@ -83,6 +83,5 @@ void DetectionJobs::start(const QJsonObject &config,const QString &id,const QStr
         if(!saved) {
             query.prepare("UPDATE detection_jobs SET status='failed',result_json=?,error_code=? WHERE id=?");query.addBindValue(QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact)));query.addBindValue(error);query.addBindValue(id);query.exec();
         }
-        if(acquired)detectorSlots.release();
     });
 }

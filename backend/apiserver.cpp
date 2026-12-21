@@ -202,7 +202,12 @@ QHttpServerResponse ApiServer::handle(const ApiRequest &request) {
             if(auth.value(1).toString()!=fingerprint || auth.value(2).toLongLong()!=userId)return fail("idempotency key reused with different payload",409);
             return reply(QJsonObject{{"id",auth.value(0).toString()},{"status",auth.value(3).toString()},{"reused",true}});
         }
-        auth.exec("SELECT COUNT(*) FROM detection_jobs WHERE status IN ('queued','running')");if(auth.next() && auth.value(0).toInt()>=8)return fail("detection queue full",429);
+        // Only one API process owns the listener. Serialize admission, never inference.
+        static QMutex admission;
+        QMutexLocker guard(&admission);
+        if (!auth.exec("SELECT COUNT(*) FROM detection_jobs WHERE status IN ('queued','running')") || !auth.next())
+            return fail("detection queue unavailable", 503);
+        if (auth.value(0).toInt() >= 8) return fail("detection queue full", 429);
         auth.prepare("INSERT INTO detection_jobs(job_key,owner_id,camera_id,recording_id,input_hash,status) VALUES (?,?,?,?,?,'queued')");auth.addBindValue(jobKey);auth.addBindValue(userId);auth.addBindValue(camera);auth.addBindValue(recording);auth.addBindValue(fingerprint);
         if(!auth.exec())return fail("job collision, retry same key",409);
         QString id=auth.lastInsertId().toString();DetectionJobs::start(config,id,QString::number(recording),path,float(threshold),roi);

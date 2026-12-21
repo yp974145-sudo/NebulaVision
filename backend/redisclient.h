@@ -1,10 +1,11 @@
-#ifndef REDISCLIENT_H
-#define REDISCLIENT_H
+#pragma once
 #include <QStringList>
 #include <QVariant>
-// 小型RESP客户端，仅使用本轮所需命令；每次操作有总时限，在工作线程调用。
+
 class RedisClient {
 public:
-    static QVariant command(int port,const QStringList &arguments,bool *ok);
+    static QVariant command(int port, const QStringList &arguments, bool *ok);
+    enum class Presence { Unknown, Offline, Online };
+    // One request-scoped TCP connection. Results follow the input key order.
+    static QList<Presence> presence(int port, const QStringList &keys);
 };
-#endif

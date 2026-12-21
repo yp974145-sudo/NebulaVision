@@ -61,13 +61,18 @@ Result Service::cameras() {
     if (result.status != 200) return result;
     QJsonArray rows;
     const int redisPort = config.value("redis_port").toInt(16379);
-    for (const auto &value : result.data.value("cameras").toArray()) {
-        auto camera = value.toObject();
-        bool ok = false;
-        const auto alive =
-            RedisClient::command(redisPort, {"GET", "nv:camera:" + camera.value("id").toString()}, &ok);
-        camera["status"] = ok ? (alive.isValid() ? "online" : "offline") : "unknown";
-        camera["statusSource"] = ok ? "redis" : "unavailable";
+    const auto devices = result.data.value("cameras").toArray();
+    QStringList keys;
+    for (const auto &device : devices)
+        keys.append("nv:camera:" + device.toObject().value("id").toString());
+    const auto states = RedisClient::presence(redisPort, keys);
+    using Presence = RedisClient::Presence;
+    for (qsizetype i = 0; i < devices.size(); ++i) {
+        auto camera = devices[i].toObject();
+        const auto state = states[i];
+        camera["status"] = state == Presence::Unknown ? "unknown" :
+                           state == Presence::Online ? "online" : "offline";
+        camera["statusSource"] = state == Presence::Unknown ? "unavailable" : "redis";
         rows.append(camera);
     }
     return reply({{"cameras", rows}});

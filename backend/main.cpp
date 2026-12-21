@@ -4,6 +4,7 @@
 #include <QThreadPool>
 #include "apiserver.h"
 #include "serverdb.h"
+#include "detectionpool.h"
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
     QString path=QString::fromUtf8(qgetenv("NEBULAVISION_SERVER_CONFIG"));
@@ -24,5 +25,6 @@ int main(int argc,char **argv) {
     }
     int result=app.exec();
     QThreadPool::globalInstance()->waitForDone();
+    Detection::pool().waitForDone();
     return result;
 }
