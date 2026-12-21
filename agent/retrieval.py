@@ -49,33 +49,64 @@ def build_index(resource, documents):
         client.close()
     return len(records)
 
+def source_versions(documents):
+    """Accept byte-identical snapshots and LF/CRLF checkouts of the same text."""
+    versions = {}
+    for name in DOCUMENTS:
+        try:
+            raw = (documents / name).read_bytes()
+        except FileNotFoundError:
+            continue
+        lf = raw.replace(b"\r\n", b"\n")
+        hashes = [hashlib.sha256(data).hexdigest()
+                  for data in (raw, lf, lf.replace(b"\n", b"\r\n"))]
+        versions[name] = list(dict.fromkeys(hashes))
+    return versions
+
+
+def evidence_filter(versions):
+    # Exclude stale chunks before top-k, otherwise they crowd out valid sources.
+    sources = [
+        models.Filter(must=[
+            models.FieldCondition(key="source", match=models.MatchValue(value=name)),
+            models.FieldCondition(key="sha256", match=models.MatchAny(any=digests)),
+        ]) for name, digests in versions.items()
+    ]
+    return models.Filter(must=[
+        models.FieldCondition(key="visibility", match=models.MatchValue(value="public")),
+        models.Filter(should=sources),
+    ])
+
+
 def search(resource, documents, question):
     if not question.strip() or len(question) > 200:
         raise ValueError("文档问题无效")
     if not (resource / "document-index").exists():
         raise ValueError("文档尚未建立索引")
+    versions = source_versions(documents)
+    if not versions:
+        return "没有可用的来源文档，请检查文档目录。"
     model = open_model(resource)
     vector = next(model.embed([question])).tolist()
     client = QdrantClient(path=str(resource / "document-index"))
     try:
         hits = client.query_points(COLLECTION, query=vector, limit=3, score_threshold=0.5,
-            query_filter=models.Filter(must=[models.FieldCondition(
-                key="visibility", match=models.MatchValue(value="public"))])).points
+            query_filter=evidence_filter(versions)).points
     finally:
         client.close()
     lines = ["文档证据摘录（语义检索，未调用大语言模型）", "问题：" + question]
     count = 0
+    # Re-check the local snapshot after the query, including deletion during search.
+    current = source_versions(documents)
     for hit in hits:
         item = hit.payload
         # 文档被编辑后，旧向量不能继续当成当前证据。
-        if item["source"] not in DOCUMENTS:
-            continue
-        source = documents / item["source"]
-        if hashlib.sha256(source.read_bytes()).hexdigest() != item["sha256"]:
+        digests = current.get(item["source"], [])
+        if item["sha256"] not in digests:
             continue
         count += 1
         lines.append("\n[" + str(count) + "] " + item["source"] + " / " + item["heading"])
-        lines.append("文档SHA256：" + item["sha256"])
+        lines.append("文档SHA256：" + digests[0])
         lines.append(item["text"])
     if not count:
         lines.append("没有找到可核对的相关证据，请调整问题或重新建立索引。")

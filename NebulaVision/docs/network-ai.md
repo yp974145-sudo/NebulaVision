@@ -41,3 +41,11 @@ python -B tests/onnx_reply_check.py build-net/network_ai_check MODEL.onnx SAMPLE
 ~~~
 
 Windows 请给可执行文件加 .exe 后缀。GET /api/detections/job?id=任务编号 的成功结果新增 result.timing。queueMs 从投递线程池到开始执行，adapterMs 从准备进程到读取并校验回包，rpcMs 从 Python 发起调用到结果转换完成，包含服务端处理。rpcMs 是 adapterMs 的一部分，不能相加。数据库访问、HTTP 往返和客户端轮询不在这些计时中。失败时或旧适配器可能没有 rpcMs。排队长时先检查积压，adapterMs 明显大于 rpcMs 时再评估常驻适配器。
+
+## 文档检索如何验证
+
+agent/retrieval.py 只处理白名单内的 7 份技术文档。使用 BGE 中文模型生成 512 维向量，Qdrant 本地检索返回最多 3 条达到 0.5 阈值的公开结果。新建隔离索引时当前文档共切出 70 段。这个样本用于验证业务规则，不能据此推断大规模搜索性能。
+
+Windows 检出可能将 LF 转换成 CRLF，导致字节摘要不同。查询时接受当前文件原始字节和统一 LF、CRLF 两种形式。按来源名与版本成对过滤，并且要求公开可见，避免旧内容占满前三位。展示前再次读取来源版本。实际改字、删除文件仍会使旧证据失效；内容变更后应重建索引。
+
+配置 agent 和 rag-python 的 Python 导入路径后，运行 python -B tests/retrieval_check.py 资源目录 空白临时目录 NebulaVision/docs。回归使用索引副本，检查登录、Redis、录像三道来源题，插入一条私有结果与三条过期高分结果，验证换行变化、内容修改和来源删除。

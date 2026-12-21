@@ -24,12 +24,27 @@ client = QdrantClient(path=str(test / "document-index"))
 vector = next(model.embed([cases[0][0]])).tolist()
 client.upsert(retrieval.COLLECTION, points=[models.PointStruct(id=9999, vector=vector,
     payload={"visibility": "admin", "source": "private.md", "text": "private-only-marker"})])
+# Three stale exact matches must not consume all three result positions.
+client.upsert(retrieval.COLLECTION, points=[
+    models.PointStruct(id=10000+i, vector=vector, payload={
+        "visibility":"public", "source":cases[0][1], "sha256":"0"*64,
+        "heading":"stale", "text":"stale-only-marker"})
+    for i in range(3)])
 client.close()
 assert "private-only-marker" not in retrieval.search(test, documents, cases[0][0])
 copy = test / "documents"
 copy.mkdir(exist_ok=True)
 for name in retrieval.DOCUMENTS:
     shutil.copyfile(documents / name, copy / name)
+source = copy / cases[0][1]
+lf = source.read_bytes().replace(b"\r\n", b"\n")
+for data in (lf, lf.replace(b"\n", b"\r\n")):
+    source.write_bytes(data)
+    report = retrieval.search(test, copy, cases[0][0])
+    assert cases[0][1] in report and "stale-only-marker" not in report
+    assert "private-only-marker" not in report
 (copy / cases[0][1]).write_text("changed after indexing", encoding="utf-8")
 assert cases[0][1] not in retrieval.search(test, copy, cases[0][0])
-print("PASS: three source matches, public payload filter, changed source rejected")
+source.unlink()
+assert cases[0][1] not in retrieval.search(test, copy, cases[0][0])
+print("PASS: three matches, LF/CRLF, private, stale, changed and missing source checks")
