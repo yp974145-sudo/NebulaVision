@@ -31,8 +31,19 @@ MonitorWidget::MonitorWidget(QWidget *parent):QWidget(parent){
     auto refresh=new QPushButton("刷新设备");auto add=new QPushButton("添加海康/网络设备");auto capture=new QPushButton("录制所选网络设备6秒");side->addWidget(refresh);side->addWidget(add);side->addWidget(capture);main->addWidget(left);
     auto right=new QWidget;auto layout=new QVBoxLayout(right);grid=new QGridLayout;layout->addLayout(grid,1);main->addWidget(right,1);
     for(int i=0;i<4;i++){
-        tiles[i]=new QWidget(right);auto tile=new QVBoxLayout(tiles[i]);tile->setContentsMargins(3,3,3,3);tile->addWidget(new QLabel(QString("通道 %1").arg(i+1)));
+        tiles[i]=new QWidget(right);auto tile=new QVBoxLayout(tiles[i]);tile->setContentsMargins(3,3,3,3);auto title = new QLabel(QString("通道 %1").arg(i+1));
+        title->setObjectName(QString("channelStatus%1").arg(i));
+        title->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        tile->addWidget(title);
         players[i]=new FfmpegPlayer(tiles[i]);players[i]->setObjectName(QString("previewPlayer%1").arg(i));tile->addWidget(players[i]->videoWidget(),1);
+        auto showStatus = [title,i](QString text) {
+            if (text.startsWith("正在播放（") && text.contains(" fps"))
+                text = text.section(" · ",1);
+            title->setText(QString("通道 %1  ·  %2").arg(i+1).arg(text));
+            title->setToolTip(title->text());
+        };
+        connect(players[i],&VideoPlayer::statusChanged,title,showStatus);
+        connect(players[i],&VideoPlayer::playbackError,title,showStatus);
     }
     auto buttons=new QHBoxLayout;auto single=new QPushButton("单画面");auto four=new QPushButton("四画面");auto open=new QPushButton("打开视频文件");auto stop=new QPushButton("停止当前");auto all=new QPushButton("全部停止");all->setObjectName("stopAll");
     for(auto button:{single,four,open,stop,all})buttons->addWidget(button);layout->addLayout(buttons);
@@ -91,7 +102,11 @@ void MonitorWidget::openSource(int channel,const QString &source){if(channel<0 |
 }
 #if QT_VERSION >= QT_VERSION_CHECK(6,0,0)
 // 把实时检测控件放到已有通道布局里。父对象是通道，不再创建独立窗口。
-void MonitorWidget::embedLive(int channel,LivePreview *view){stopChannel(channel);if(liveViews[channel]){liveViews[channel]->hide();liveViews[channel]->deleteLater();}liveViews[channel]=view;players[channel]->videoWidget()->hide();static_cast<QVBoxLayout *>(tiles[channel]->layout())->addWidget(view,1);view->show();}
+void MonitorWidget::embedLive(int channel,LivePreview *view){stopChannel(channel);if(liveViews[channel]){liveViews[channel]->hide();liveViews[channel]->deleteLater();}liveViews[channel]=view;
+    auto title=tiles[channel]->findChild<QLabel *>(QString("channelStatus%1").arg(channel));
+    title->setText(QString("通道 %1  ·  实时检测").arg(channel+1));
+    title->setToolTip(title->text());
+    players[channel]->videoWidget()->hide();static_cast<QVBoxLayout *>(tiles[channel]->layout())->addWidget(view,1);view->show();}
 #endif
 void MonitorWidget::openDevice(const QJsonObject &device){
 #if QT_VERSION >= QT_VERSION_CHECK(6,0,0)

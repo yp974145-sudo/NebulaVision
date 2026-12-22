@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <atomic>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QMutex>
 
 // FFmpeg在独立子进程解码，工作线程负责读取固定大小的RGB帧。
@@ -61,6 +62,8 @@ private:
     QString currentSource;
     bool networkSource = false;
     bool enabled = false;
+    QElapsedTimer stable, stats;
+    qint64 displayed = 0, previous = 0;
     int retryCount = 0;
     int generation = 0;
     QLabel *surface;

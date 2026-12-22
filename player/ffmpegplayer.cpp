@@ -53,13 +53,13 @@ void DecodeTask::run()
     // 640 * 3 已按 4 字节对齐，可以把管道输出直接写入图像。
     QImage frame(width, height, QImage::Format_RGB888);
     int filled = 0;
-    QElapsedTimer lastData;
-    lastData.start();
+    QElapsedTimer lastFrame;
+    lastFrame.start();
     bool receivedFrame = false;
     while (!stopping.load()) {
         if (paused.load()) {
             QThread::msleep(20);
-            lastData.restart();
+            lastFrame.restart();
             continue;
         }
         if (process.bytesAvailable() == 0) process.waitForReadyRead(50);
@@ -77,10 +77,11 @@ void DecodeTask::run()
             }
             if (count > 0) {
                 filled += int(count);
-                lastData.restart();
             }
         }
         if (filled == frameBytes) {
+            // Partial RGB bytes are not proof of live video.
+            lastFrame.restart();
             bool notify;
             {
                 QMutexLocker lock(&frameMutex);
@@ -99,8 +100,8 @@ void DecodeTask::run()
             if (process.exitCode() != 0 || !receivedFrame) emit failed("FFmpeg无法解码该视频。");
             break;
         }
-        if (lastData.elapsed() > 5000) {
-            emit failed("超过5秒没有视频数据，已停止解码。");
+        if (lastFrame.elapsed() > 5000) {
+            emit failed("超过5秒没有完整画面，已停止解码。");
             break;
         }
     }
@@ -135,7 +136,7 @@ FfmpegPlayer::FfmpegPlayer(QWidget *parent) : VideoPlayer(parent)
     surface->setStyleSheet("background:#111;color:white;");
     retryTimer.setSingleShot(true);
     connect(&retryTimer,&QTimer::timeout,this,[this]() {
-        if (enabled && networkSource) startDecoding();
+        if (enabled && networkSource && !userPaused) startDecoding();
     });
 }
 void FfmpegPlayer::displayLatestFrame()
@@ -143,9 +144,19 @@ void FfmpegPlayer::displayLatestFrame()
     if (!enabled || !task || userPaused) return;
     QImage frame;
     if (!task->takeFrame(&frame)) return;
-    retryCount = 0;
+    // A single frame followed by another disconnect is still a flapping stream.
+    if (++displayed == 1) stable.start();
+    if (displayed >= 15 && stable.elapsed() >= 3000) retryCount = 0;
     surface->setPixmap(QPixmap::fromImage(frame).scaled(surface->size(),Qt::KeepAspectRatio,Qt::SmoothTransformation));
-    emit statusChanged("正在播放（FFmpeg静音预览）");
+    if (displayed == 1 || stats.elapsed() >= 1000) {
+        const double fps = displayed == 1 ? 0 : (displayed - previous) * 1000.0 / stats.elapsed();
+        previous = displayed;
+        stats.start();
+        QString status = "正在播放（FFmpeg静音预览）";
+        if (displayed > 1)
+            status += QString(" · %1 fps · 覆盖 %2 帧").arg(fps,0,'f',1).arg(droppedFrames());
+        emit statusChanged(status);
+    }
     emit frameDisplayed();
 }
 FfmpegPlayer::~FfmpegPlayer() { stop(); }
@@ -182,6 +193,7 @@ void FfmpegPlayer::startDecoding()
 {
     clearTask();
     ++generation;
+    displayed = previous = 0;
     int session = generation;
     task = new DecodeTask(currentSource,ffmpegExecutable(),this);
     connect(task,&DecodeTask::frameReady,this,[this,session]() {
@@ -193,9 +205,11 @@ void FfmpegPlayer::startDecoding()
     connect(task,&QThread::finished,this,[this,session]() {
         if (session != generation || !enabled) return;
         if (networkSource) {
+            surface->setText("信号中断 · 等待重连");
+            if (userPaused) return;
             // 1、2、4、8秒退避，之后保持8秒；停止时取消定时器。
             int delay = 1000 * (1 << qMin(retryCount,3));
-            ++retryCount;
+            retryCount = qMin(3, retryCount + 1);
             retryTimer.start(delay);
             emit statusChanged(QString("断流，%1秒后重连").arg(delay/1000));
             emit retryScheduled(delay);
@@ -208,7 +222,8 @@ void FfmpegPlayer::startDecoding()
 }
 void FfmpegPlayer::pause()
 {
-    if (task && task->isRunning()) {
+    if (enabled && task && (task->isRunning() || networkSource)) {
+        retryTimer.stop();
         userPaused = true;
         task->setPaused(true);
         emit statusChanged("已暂停");
@@ -219,6 +234,11 @@ void FfmpegPlayer::resume()
     if (task && task->isRunning()) {
         userPaused = false;
         task->setPaused(false);
+        if (displayed) {
+            stable.restart();
+            stats.restart();
+            previous = displayed;
+        }
         emit statusChanged("正在播放");
         // 暂停期间通知可能已经送达，主动取一次，避免缓存一直处于满状态。
         displayLatestFrame();
