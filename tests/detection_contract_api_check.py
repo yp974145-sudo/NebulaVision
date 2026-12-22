@@ -1,5 +1,7 @@
 import json,sys,time,uuid,urllib.request,urllib.error
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 x=Path(sys.argv[1]);accounts=json.loads((x/'本机登录信息.local.json').read_text(encoding='utf-8-sig'))
 def call(path,body=None,token=''):
  h={'Content-Type':'application/json'}
@@ -12,7 +14,17 @@ admin=call('/api/login',accounts['admin'])[1]['token'];viewer=call('/api/login',
 rows=call('/api/recordings',token=admin)[1]['recordings'];record=next(row for row in rows if row['status']=='ready')['id']
 before=call('/api/events',token=admin)[1]['total'];body={'jobKey':'contract_'+uuid.uuid4().hex,'recordingId':record,'threshold':.25}
 assert call('/api/detections/start',body,viewer)[0]==403
-code,data=call('/api/detections/start',body,admin);assert code==202;id=data['id']
+gate=Barrier(4, timeout=8)
+def submit(_):
+ gate.wait()
+ return call('/api/detections/start',body,admin)
+with ThreadPoolExecutor(max_workers=4) as workers:
+ responses=list(workers.map(submit,range(4)))
+assert sorted(code for code,_ in responses)==[200,200,200,202],responses
+assert all(data.get('reused') is True for code,data in responses if code==200),responses
+ids={data['id'] for _,data in responses}
+assert len(ids)==1,responses
+id=ids.pop()
 for _ in range(40):
  time.sleep(.2);job=call('/api/detections/job?id='+id,token=admin)[1]
  if job['status'] not in ('queued','running'):break

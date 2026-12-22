@@ -199,15 +199,16 @@ QHttpServerResponse ApiServer::handle(const ApiRequest &request) {
         QString path=QDir(config.value("recording_root").toString()).filePath(filename);if(!QFileInfo(path).isFile())return fail("recording file missing",410);
         QByteArray input=QJsonDocument(QJsonObject{{"recordingId",QString::number(recording)},{"threshold",threshold},{"roi",roi},{"mode",config.value("detection_mode")},{"modelVersion",config.value("model_version")}}).toJson(QJsonDocument::Compact);
         QString fingerprint=QString::fromLatin1(QCryptographicHash::hash(input,QCryptographicHash::Sha256).toHex());
+        // One listener process. Concurrent retries must see the first insert
+        // before checking capacity. Inference still runs outside this lock.
+        static QMutex admission;
+        QMutexLocker guard(&admission);
         auth.prepare("SELECT id,input_hash,owner_id,status FROM detection_jobs WHERE job_key=?");auth.addBindValue(jobKey);
         if(!auth.exec())return fail("job lookup failed",500);
         if(auth.next()){
             if(auth.value(1).toString()!=fingerprint || auth.value(2).toLongLong()!=userId)return fail("idempotency key reused with different payload",409);
             return reply(QJsonObject{{"id",auth.value(0).toString()},{"status",auth.value(3).toString()},{"reused",true}});
         }
-        // Only one API process owns the listener. Serialize admission, never inference.
-        static QMutex admission;
-        QMutexLocker guard(&admission);
         if (!auth.exec("SELECT COUNT(*) FROM detection_jobs WHERE status IN ('queued','running')") || !auth.next())
             return fail("detection queue unavailable", 503);
         if (auth.value(0).toInt() >= 8) return fail("detection queue full", 429);
